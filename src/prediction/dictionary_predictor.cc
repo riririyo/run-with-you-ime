@@ -37,6 +37,7 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -195,8 +196,30 @@ void DictionaryPredictor::RewriteResultsForPrediction(
     SetPredictionCost(request, results);
   }
 
+  MaybeBoostTopicCandidates(request, results);
   MaybeFixRealtimeTopCost(request, results);
   RemoveMissSpelledCandidates(request, results);
+}
+
+// Run with you: candidates that match the topic of the last 30 minutes get a
+// small cost bonus while the user is typing kana.
+void DictionaryPredictor::MaybeBoostTopicCandidates(
+    const ConversionRequest& request, absl::Span<Result> results) const {
+  if (request.key().empty() || request.incognito_mode() ||
+      request.composer().GetInputFieldType() == commands::Context::PASSWORD) {
+    return;
+  }
+  const ContinuationDecoder continuation;
+  const std::unordered_map<std::string, double> boost =
+      continuation.TopicBoostWeights(ContinuationDecoder::NowSeconds());
+  if (boost.empty()) return;
+  for (Result& result : results) {
+    if (result.cost >= Result::kInvalidCost) continue;
+    const auto it = boost.find(result.value);
+    if (it == boost.end()) continue;
+    result.cost -= static_cast<int>(ContinuationDecoder::kMaxTopicCostBonus *
+                                    std::min(1.0, it->second));
+  }
 }
 
 std::vector<Result>

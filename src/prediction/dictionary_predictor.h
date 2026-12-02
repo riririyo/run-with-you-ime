@@ -145,6 +145,10 @@ class DictionaryPredictor : public PredictorInterface {
   static void RemoveMissSpelledCandidates(const ConversionRequest& request,
                                           absl::Span<Result> results);
 
+  // Run with you: small cost bonus for candidates on the current topic.
+  void MaybeBoostTopicCandidates(const ConversionRequest& request,
+                                 absl::Span<Result> results) const;
+
   // Populate conversion costs to `results`.
   void RewriteResultsForPrediction(const ConversionRequest& request,
                                    absl::Span<Result> results) const;

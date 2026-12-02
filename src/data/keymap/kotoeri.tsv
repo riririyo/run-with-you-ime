@@ -143,3 +143,5 @@ Suggestion	Shift Enter	CommitFirstSuggestion
 ZenzConversion	Space	RevertZenzToMozc
 ZenzConversion	Ctrl Delete	BlockVisibleZenzCorrection
 LiveConversion	Backspace	Backspace
+ZeroQuerySuggestion	Down	PredictAndConvert
+ZeroQuerySuggestion	Tab	PredictAndConvert

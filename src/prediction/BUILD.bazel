@@ -223,6 +223,7 @@ mozc_cc_library(
     ],
     hdrs = ["dictionary_predictor.h"],
     deps = [
+        ":continuation_decoder",
         ":dictionary_prediction_aggregator",
         ":predictor_interface",
         ":realtime_decoder",
@@ -519,6 +520,7 @@ mozc_cc_library(
         "//engine:__pkg__",
     ],
     deps = [
+        ":continuation_decoder",
         ":decoder_util",
         ":dictionary_predictor",
         ":predictor_interface",
@@ -661,6 +663,7 @@ mozc_cc_library(
     srcs = ["zero_query_decoder.cc"],
     hdrs = ["zero_query_decoder.h"],
     deps = [
+        ":continuation_decoder",
         ":decoder_util",
         ":result",
         ":zero_query_dict",
@@ -978,5 +981,87 @@ mozc_cc_test(
         "//request:request_test_util",
         "//testing:gunit_main",
         "@com_google_absl//absl/strings:string_view",
+    ],
+)
+
+# ---- Run with you: continuation prediction ----
+
+mozc_cc_library(
+    name = "topic_memory",
+    srcs = ["topic_memory.cc"],
+    hdrs = ["topic_memory.h"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "@com_google_absl//absl/strings:string_view",
+    ],
+)
+
+mozc_cc_test(
+    name = "topic_memory_test",
+    srcs = ["topic_memory_test.cc"],
+    deps = [
+        ":topic_memory",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_library(
+    name = "continuation_data",
+    srcs = [
+        "continuation_data.cc",
+        "//data/continuation:continuation_assoc.inc",
+        "//data/continuation:continuation_flow.inc",
+    ],
+    hdrs = ["continuation_data.h"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "@com_google_absl//absl/strings:string_view",
+    ],
+)
+
+mozc_cc_library(
+    name = "continuation_decoder",
+    srcs = ["continuation_decoder.cc"],
+    hdrs = ["continuation_decoder.h"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":continuation_data",
+        ":result",
+        ":topic_memory",
+        "//base:clock",
+        "//base:util",
+        "//composer",
+        "//converter:attribute",
+        "//dictionary:dictionary_token",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/time",
+        "@com_google_absl//absl/types:span",
+    ],
+)
+
+mozc_cc_test(
+    name = "continuation_decoder_test",
+    srcs = ["continuation_decoder_test.cc"],
+    deps = [
+        ":continuation_data",
+        ":continuation_decoder",
+        ":result",
+        ":topic_memory",
+        ":zero_query_decoder",
+        "//base:clock",
+        "//base:clock_mock",
+        "//composer",
+        "//converter:attribute",
+        "//data_manager/testing:mock_data_manager",
+        "//engine:modules",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+        "//testing:gunit_main",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/time",
     ],
 )

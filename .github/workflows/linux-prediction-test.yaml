@@ -1,0 +1,47 @@
+name: Prediction tests (Linux)
+
+# Run with you: a light check of the prediction modules only (topic memory,
+# continuation decoder, zero-query decoder, predictors). The full Windows
+# build is in windows.yaml.
+on: push
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prediction_test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Setup
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libibus-1.0-dev qt6-base-dev
+          echo "ANDROID_NDK_HOME=" >> $GITHUB_ENV
+
+      - name: Cache bazel
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/bazel
+          key: bazel-linux-${{ hashFiles('src/MODULE.bazel', 'src/.bazelversion') }}
+
+      - name: bazel test (prediction modules)
+        working-directory: ./src
+        run: |
+          bazelisk test -c dbg --test_output=errors \
+            //prediction:topic_memory_test \
+            //prediction:continuation_decoder_test \
+            //prediction:zero_query_decoder_test \
+            //prediction:dictionary_predictor_test \
+            //prediction:predictor_test

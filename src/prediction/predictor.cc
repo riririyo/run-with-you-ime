@@ -46,6 +46,7 @@
 #include "converter/converter_interface.h"
 #include "converter/immutable_converter_interface.h"
 #include "engine/modules.h"
+#include "prediction/continuation_decoder.h"
 #include "prediction/decoder_util.h"
 #include "prediction/dictionary_predictor.h"
 #include "prediction/predictor_interface.h"
@@ -149,6 +150,9 @@ std::vector<Result> Predictor::Convert(const ConversionRequest& request) const {
 
 void Predictor::Finish(const ConversionRequest& request,
                        absl::Span<const Result> results, uint32_t revert_id) {
+  // Run with you: remember what was committed as the topic of the last 30
+  // minutes (RAM only; skipped for password fields and incognito mode).
+  ContinuationDecoder().RecordCommit(request, results);
   user_history_predictor_->Finish(request, results, revert_id);
 }
 

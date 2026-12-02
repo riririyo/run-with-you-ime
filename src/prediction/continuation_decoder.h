@@ -1,0 +1,99 @@
+// Copyright 2026 Run with you contributors (BSD-3-Clause, same terms as Mozc).
+// All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are
+// met:
+//
+//     * Redistributions of source code must retain the above copyright
+// notice, this list of conditions and the following disclaimer.
+//     * Redistributions in binary form must reproduce the above
+// copyright notice, this list of conditions and the following disclaimer
+// in the documentation and/or other materials provided with the
+// distribution.
+//     * Neither the name of Google Inc. nor the names of its
+// contributors may be used to endorse or promote products derived from
+// this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+// OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+// LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+// Run with you: "continuation" prediction.
+//
+// Suggests the next word before the user types it. It looks at
+//   * the word the user has just committed ("小沢健二の" -> アルバム ...), and
+//   * the topics of the last 30 minutes (TopicMemory),
+// using only general-purpose data (continuation_data.h). It never reads the
+// content of other applications; it only sees what Mozc itself received.
+
+#ifndef MOZC_PREDICTION_CONTINUATION_DECODER_H_
+#define MOZC_PREDICTION_CONTINUATION_DECODER_H_
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "absl/strings/string_view.h"
+#include "absl/types/span.h"
+#include "prediction/result.h"
+#include "prediction/topic_memory.h"
+#include "request/conversion_request.h"
+
+namespace mozc::prediction {
+
+class ContinuationDecoder {
+ public:
+  // At most this many candidates are added to a zero-query suggestion.
+  static constexpr size_t kMaxResults = 4;
+  // Without a word the user has just typed, only this many may be added.
+  static constexpr size_t kMaxTopicOnlyResults = 2;
+  // The largest cost reduction (in Mozc cost units) given to a kana-typing
+  // candidate that matches the current topic.
+  static constexpr int kMaxTopicCostBonus = 300;
+
+  // `memory` is not owned. The default is the process-wide memory.
+  explicit ContinuationDecoder(TopicMemory* memory = &TopicMemory::Global());
+
+  // Zero-query candidates for the text just before the cursor.
+  std::vector<Result> Decode(const ConversionRequest& request) const;
+
+  // The scored words for `history` (the text before the cursor). Best first.
+  std::vector<std::pair<std::string, double>> Suggest(
+      absl::string_view history, int64_t now_seconds) const;
+
+  // Remembers the committed text as the current topic. Nothing is recorded in
+  // password fields, incognito mode or when history learning is off.
+  void RecordCommit(const ConversionRequest& request,
+                    absl::Span<const Result> committed) const;
+
+  // Words that match the current topic -> weight in (0, 1]. Used to give a
+  // small bonus to kana-typing candidates.
+  std::unordered_map<std::string, double> TopicBoostWeights(
+      int64_t now_seconds) const;
+
+  // Current unix time from mozc::Clock.
+  static int64_t NowSeconds();
+
+  // Strips trailing particles / punctuation / spaces ("小沢健二の" ->
+  // "小沢健二"). Exposed for tests.
+  static std::string StripTrailingParticles(absl::string_view text);
+
+ private:
+  TopicMemory* memory_;
+};
+
+}  // namespace mozc::prediction
+
+#endif  // MOZC_PREDICTION_CONTINUATION_DECODER_H_

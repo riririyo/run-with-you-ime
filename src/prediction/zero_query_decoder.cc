@@ -197,6 +197,15 @@ std::vector<Result> ZeroQueryDecoder::Decode(
     return results;
   }
 
+  // 5b. Run with you: the next word from the word just committed and the
+  // topics of the last 30 minutes. "小沢健二の" -> "アルバム", "音楽活動".
+  {
+    std::vector<Result> continuation = continuation_decoder_.Decode(request);
+    for (Result& r : continuation) {
+      results.emplace_back(std::move(r));
+    }
+  }
+
   // We do not want zero query results from suffix dictionary if the request
   // does not have the history POS information.
   // (b/475682454): Context does not have POS information. Suffix dictionary

@@ -1,0 +1,7 @@
+# Run with you: general-purpose continuation tables (see README.md).
+package(default_visibility = ["//:__subpackages__"])
+
+exports_files([
+    "continuation_assoc.inc",
+    "continuation_flow.inc",
+])

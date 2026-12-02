@@ -179,6 +179,15 @@ SessionHandler::SessionHandler(std::unique_ptr<EngineInterface> engine)
   last_create_session_time_ = absl::InfinitePast();
   table_manager_ = std::make_unique<composer::TableManager>();
   request_ = std::make_shared<commands::Request>();
+#ifdef _WIN32
+  // Run with you: show the "next word" candidates right after a commit on
+  // desktop Windows. To turn this off, remove the line below.
+  {
+    auto request = std::make_shared<commands::Request>();
+    request->set_zero_query_suggestion(true);
+    request_ = std::move(request);
+  }
+#endif
   config_ = config::ConfigHandler::GetSharedConfig();
   key_map_manager_ = std::make_shared<keymap::KeyMapManager>(*config_);
   // Match upstream policy: desktop reload paths are denied by default.

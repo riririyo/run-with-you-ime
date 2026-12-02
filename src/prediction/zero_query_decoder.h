@@ -37,6 +37,7 @@
 #include "absl/strings/string_view.h"
 #include "dictionary/dictionary_interface.h"
 #include "engine/modules.h"
+#include "prediction/continuation_decoder.h"
 #include "prediction/result.h"
 #include "prediction/zero_query_dict.h"
 #include "request/conversion_request.h"
@@ -91,6 +92,8 @@ class ZeroQueryDecoder {
   friend class ZeroQueryDecoderTestPeer;
 
   const engine::Modules& modules_;
+  // Run with you: topic / continuation based candidates.
+  const ContinuationDecoder continuation_decoder_;
   ZeroQueryDict zero_query_dict_;
   ZeroQueryDict zero_query_number_dict_;
   const dictionary::DictionaryInterface& suffix_dictionary_;
