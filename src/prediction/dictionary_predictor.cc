@@ -206,12 +206,12 @@ void DictionaryPredictor::RewriteResultsForPrediction(
 void DictionaryPredictor::MaybeBoostTopicCandidates(
     const ConversionRequest& request, absl::Span<Result> results) const {
   if (request.key().empty() || request.incognito_mode() ||
-      request.composer().GetInputFieldType() == commands::Context::PASSWORD) {
+      ContinuationDecoder::IsSuppressedField(request)) {
     return;
   }
   const ContinuationDecoder continuation;
   const std::unordered_map<std::string, double> boost =
-      continuation.TopicBoostWeights(ContinuationDecoder::NowSeconds());
+      continuation.TopicBoostWeights(request, ContinuationDecoder::NowSeconds());
   if (boost.empty()) return;
   for (Result& result : results) {
     if (result.cost >= Result::kInvalidCost) continue;

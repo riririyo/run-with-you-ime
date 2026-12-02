@@ -48,6 +48,7 @@
 #include "win32/base/keyboard.h"
 #include "win32/base/keyevent_handler.h"
 #include "win32/base/surrogate_pair_observer.h"
+#include "win32/tip/tip_application_info.h"
 #include "win32/tip/tip_edit_session.h"
 #include "win32/tip/tip_input_mode_manager.h"
 #include "win32/tip/tip_mode_indicator_key.h"
@@ -217,6 +218,10 @@ void FillMozcContextCommon(TipTextService* text_service, ITfContext* context,
   }
   mozc_context->set_revision(
       text_service->GetThreadContext()->GetFocusRevision());
+
+  // Run with you: which application this is (and, for browsers, the title of
+  // this process' own foreground window, used only to choose a tone).
+  FillApplicationInfo(mozc_context);
 
   // Commit 12 keeps a positive vertical-writing snapshot in TipPrivateContext
   // across TSF hosts that temporarily lose their direction attributes during
@@ -397,6 +402,12 @@ void FillMozcContextForOnKey(
   // read earlier does not add another synchronous TSF edit session.
   if (generic_info == nullptr) {
     return;
+  }
+
+  // Run with you: e-mail address / URL / number / telephone fields get no
+  // continuation candidates (the server decides; the text is still passed on).
+  if (generic_info->is_non_prose_input_scope) {
+    mozc_context->set_non_prose_input_field(true);
   }
 
   // IS_PRIVATE is a learning-policy signal, not a text-access restriction.

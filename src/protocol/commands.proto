@@ -552,6 +552,20 @@ message Context {
   // context must not be persisted as new personalization.
   optional bool is_private_input = 1004 [default = false];
 
+  // Run with you: which application the user is typing in. Only the Windows
+  // TSF client sets these, from inside the application's own process.
+  //   application_exe_name: file name of the process executable, e.g.
+  //     "slack.exe".
+  //   foreground_window_title: caption of the foreground window, sent only
+  //     when the executable is a web browser. It is used on the server only to
+  //     pick a tone (e.g. a tab titled "Gmail") and is never stored or logged.
+  //   non_prose_input_field: true when the field is explicitly an e-mail
+  //     address, URL, number or telephone number field (InputScope); no
+  //     continuation candidates are offered there.
+  optional string application_exe_name = 1005;
+  optional string foreground_window_title = 1006;
+  optional bool non_prose_input_field = 1007 [default = false];
+
   // If this is true, suggestion feature is disabled regardless the
   // configuration.  If this is false, suggestion feature is followed
   // by the user's configuration.  If you want to omit interim

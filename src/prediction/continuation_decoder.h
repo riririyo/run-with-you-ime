@@ -47,11 +47,23 @@
 
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
+#include "prediction/app_tone.h"
 #include "prediction/result.h"
 #include "prediction/topic_memory.h"
+#include "protocol/commands.pb.h"
 #include "request/conversion_request.h"
 
 namespace mozc::prediction {
+
+// What is known about where the user is typing. Nothing here is stored.
+struct ContinuationContext {
+  // Executable name in lower case ("slack.exe"); empty when unknown.
+  std::string app;
+  // Tone chosen from the application (and, for browsers, the window title).
+  Tone tone = Tone::kDefault;
+  // Text after the cursor, when the application exposes it.
+  std::string following_text;
+};
 
 class ContinuationDecoder {
  public:
@@ -62,6 +74,8 @@ class ContinuationDecoder {
   // The largest cost reduction (in Mozc cost units) given to a kana-typing
   // candidate that matches the current topic.
   static constexpr int kMaxTopicCostBonus = 300;
+  // At most this many tone words (endings / closing phrases) are added.
+  static constexpr size_t kMaxToneResults = 2;
 
   // `memory` is not owned. The default is the process-wide memory.
   explicit ContinuationDecoder(TopicMemory* memory = &TopicMemory::Global());
@@ -70,8 +84,23 @@ class ContinuationDecoder {
   std::vector<Result> Decode(const ConversionRequest& request) const;
 
   // The scored words for `history` (the text before the cursor). Best first.
+  // `context` (application, tone, text after the cursor) is optional.
   std::vector<std::pair<std::string, double>> Suggest(
-      absl::string_view history, int64_t now_seconds) const;
+      absl::string_view history, int64_t now_seconds,
+      const ContinuationContext& context = ContinuationContext()) const;
+
+  // The application / tone / following text of a client context. The window
+  // title is only used to choose the tone.
+  static ContinuationContext ContextOf(const commands::Context& context);
+
+  // True where no continuation candidate may be offered or recorded:
+  // password, number, telephone, e-mail address and URL fields.
+  static bool IsSuppressedField(const ConversionRequest& request);
+
+  // The text before the cursor: the surrounding text of the application when
+  // it is available (so that a cursor moved into the middle of a sentence is
+  // handled), otherwise the last committed value.
+  static std::string PrecedingTextOf(const ConversionRequest& request);
 
   // Remembers the committed text as the current topic. Nothing is recorded in
   // password fields, incognito mode or when history learning is off.
@@ -80,8 +109,16 @@ class ContinuationDecoder {
 
   // Words that match the current topic -> weight in (0, 1]. Used to give a
   // small bonus to kana-typing candidates.
+  // `app` is the application being typed in (same-application topics count
+  // fully, others less); `context_text` is the text before the cursor, whose
+  // own words count as a topic too (not stored).
   std::unordered_map<std::string, double> TopicBoostWeights(
-      int64_t now_seconds) const;
+      int64_t now_seconds, absl::string_view app = "",
+      absl::string_view context_text = "") const;
+
+  // The same, taking application and text from `request`.
+  std::unordered_map<std::string, double> TopicBoostWeights(
+      const ConversionRequest& request, int64_t now_seconds) const;
 
   // Loads <user profile dir>/continuation_personal.tsv (made by
   // tools/run_with_you/levelup.py on this PC) when it exists or has changed.

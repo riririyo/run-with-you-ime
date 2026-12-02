@@ -12,3 +12,9 @@ The two `.inc` files are derived data and are shared under CC BY-SA 4.0.
 
 - `continuation_assoc.inc` word -> words that appear in the same text
 - `continuation_flow.inc`  word -> words that tend to follow it
+
+Tone tables (hand written, no user data, same license as the project):
+
+- `app_tone_apps.inc`   application executable name -> tone
+- `app_tone_titles.inc` browser window title keyword -> tone
+- `tone_words.inc`      tone -> endings / closing phrases that get a bonus

@@ -4,4 +4,7 @@ package(default_visibility = ["//:__subpackages__"])
 exports_files([
     "continuation_assoc.inc",
     "continuation_flow.inc",
+    "app_tone_apps.inc",
+    "app_tone_titles.inc",
+    "tone_words.inc",
 ])

@@ -176,6 +176,34 @@ std::vector<std::string> TopicMemory::ExtractWords(absl::string_view text) {
   return words;
 }
 
+namespace {
+
+std::string MakeKey(absl::string_view app, absl::string_view word) {
+  std::string key;
+  key.reserve(app.size() + 1 + word.size());
+  key.append(app.data(), app.size());
+  key.push_back('\n');
+  key.append(word.data(), word.size());
+  return key;
+}
+
+absl::string_view AppOfKey(const std::string& key) {
+  return absl::string_view(key).substr(0, key.find('\n'));
+}
+
+absl::string_view WordOfKey(const std::string& key) {
+  return absl::string_view(key).substr(key.find('\n') + 1);
+}
+
+double AppFactor(absl::string_view entry_app, absl::string_view app) {
+  if (entry_app.empty() || app.empty() || entry_app == app) {
+    return TopicMemory::kSameAppFactor;
+  }
+  return TopicMemory::kOtherAppFactor;
+}
+
+}  // namespace
+
 double TopicMemory::CurrentWeightLocked(const Entry& entry,
                                         int64_t now_seconds) const {
   const double value =
@@ -183,7 +211,8 @@ double TopicMemory::CurrentWeightLocked(const Entry& entry,
   return std::min(1.0, value);
 }
 
-void TopicMemory::Record(absl::string_view text, int64_t now_seconds) {
+void TopicMemory::Record(absl::string_view text, int64_t now_seconds,
+                         absl::string_view app) {
   std::vector<std::string> words = ExtractWords(text);
   if (words.empty()) return;
   std::lock_guard<std::mutex> lock(mutex_);
@@ -198,7 +227,7 @@ void TopicMemory::Record(absl::string_view text, int64_t now_seconds) {
   }
 
   for (std::string& word : words) {
-    Entry& entry = words_[std::move(word)];
+    Entry& entry = words_[MakeKey(app, word)];
     const double decayed =
         entry.strength * DecayFactor(now_seconds - entry.time);
     entry.strength = std::min(kMaxStrength, decayed + 1.0);
@@ -220,23 +249,34 @@ void TopicMemory::Record(absl::string_view text, int64_t now_seconds) {
   }
 }
 
-double TopicMemory::Weight(absl::string_view word, int64_t now_seconds) const {
+double TopicMemory::Weight(absl::string_view word, int64_t now_seconds,
+                           absl::string_view app) const {
   std::lock_guard<std::mutex> lock(mutex_);
-  auto it = words_.find(std::string(word));
-  if (it == words_.end()) return 0.0;
-  return CurrentWeightLocked(it->second, now_seconds);
+  double best = 0.0;
+  for (const auto& [key, entry] : words_) {
+    if (WordOfKey(key) != word) continue;
+    const double w = std::min(
+        1.0, CurrentWeightLocked(entry, now_seconds) *
+                 AppFactor(AppOfKey(key), app));
+    best = std::max(best, w);
+  }
+  return best;
 }
 
 std::vector<std::pair<std::string, double>> TopicMemory::Topics(
-    int64_t now_seconds, size_t limit) const {
-  std::vector<std::pair<std::string, double>> result;
+    int64_t now_seconds, size_t limit, absl::string_view app) const {
+  std::unordered_map<std::string, double> best;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    for (const auto& [word, entry] : words_) {
-      const double w = CurrentWeightLocked(entry, now_seconds);
-      if (w > 0.0) result.emplace_back(word, w);
+    for (const auto& [key, entry] : words_) {
+      const double w = CurrentWeightLocked(entry, now_seconds) *
+                       AppFactor(AppOfKey(key), app);
+      if (w <= 0.0) continue;
+      double& slot = best[std::string(WordOfKey(key))];
+      slot = std::max(slot, std::min(1.0, w));
     }
   }
+  std::vector<std::pair<std::string, double>> result(best.begin(), best.end());
   std::sort(result.begin(), result.end(),
             [](const auto& a, const auto& b) {
               if (a.second != b.second) return a.second > b.second;

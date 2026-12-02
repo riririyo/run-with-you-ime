@@ -97,6 +97,37 @@ TEST(TopicMemoryTest, TopicsAreSortedStrongestFirst) {
   EXPECT_EQ(memory.Topics(kT0 + 15 * 60, 1).size(), 1);
 }
 
+TEST(TopicMemoryTest, SameApplicationCountsFullyOtherApplicationsLess) {
+  TopicMemory memory;
+  memory.Record("小沢健二の", kT0, "slack.exe");
+  EXPECT_DOUBLE_EQ(memory.Weight("小沢健二", kT0, "slack.exe"), 1.0);
+  EXPECT_NEAR(memory.Weight("小沢健二", kT0, "line.exe"), 0.6, 1e-9);
+  // Unknown application on either side: no difference.
+  EXPECT_DOUBLE_EQ(memory.Weight("小沢健二", kT0), 1.0);
+  TopicMemory untagged;
+  untagged.Record("小沢健二の", kT0);
+  EXPECT_DOUBLE_EQ(untagged.Weight("小沢健二", kT0, "line.exe"), 1.0);
+  // Topics() applies the same factors, and still halves after 10 minutes.
+  const auto topics = memory.Topics(kT0 + 10 * 60, 10, "line.exe");
+  ASSERT_EQ(topics.size(), 1);
+  EXPECT_NEAR(topics[0].second, 0.3, 1e-9);
+}
+
+TEST(TopicMemoryTest, TheSameWordInTwoApplicationsKeepsTheBetterWeight) {
+  TopicMemory memory;
+  memory.Record("音楽", kT0, "slack.exe");
+  memory.Record("音楽", kT0, "line.exe");
+  EXPECT_DOUBLE_EQ(memory.Weight("音楽", kT0, "slack.exe"), 1.0);
+  EXPECT_DOUBLE_EQ(memory.Weight("音楽", kT0, "line.exe"), 1.0);
+  EXPECT_NEAR(memory.Weight("音楽", kT0, "discord.exe"), 0.6, 1e-9);
+  const auto topics = memory.Topics(kT0, 10, "slack.exe");
+  ASSERT_EQ(topics.size(), 1);
+  EXPECT_DOUBLE_EQ(topics[0].second, 1.0);
+  // Still gone after 30 minutes in every application.
+  EXPECT_EQ(memory.Weight("音楽", kT0 + 30 * 60, "slack.exe"), 0.0);
+  EXPECT_TRUE(memory.Topics(kT0 + 30 * 60, 10, "line.exe").empty());
+}
+
 TEST(TopicMemoryTest, ClearAndSizeLimit) {
   TopicMemory memory;
   for (int i = 0; i < 400; ++i) {

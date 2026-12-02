@@ -49,6 +49,7 @@
 #include "base/util.h"
 #include "converter/attribute.h"
 #include "dictionary/dictionary_token.h"
+#include "prediction/app_tone.h"
 #include "prediction/continuation_data.h"
 #include "prediction/result.h"
 #include "prediction/topic_memory.h"
@@ -75,6 +76,17 @@ constexpr size_t kBoostTopicLimit = 8;
 constexpr size_t kHistoryChars = 40;
 // How far back a word counts as "already typed" (never offered again).
 constexpr size_t kRepeatWindowChars = 300;
+// Words of the sentence being written count as a topic of this weight.
+constexpr double kContextTopicWeight = 1.0;
+// Words after the cursor count less.
+constexpr double kFollowingTopicWeight = 0.5;
+constexpr size_t kContextChars = 120;
+constexpr size_t kFollowingChars = 100;
+constexpr size_t kContextWords = 6;
+// Tone words are scored on this scale (their table score is 1..99).
+constexpr double kToneUnit = 60.0;
+// A tone word typed within this many characters is not offered again.
+constexpr size_t kToneRepeatWindowChars = 20;
 constexpr int kBaseWcost = 700;
 constexpr int kWcostStep = 100;
 
@@ -106,6 +118,44 @@ std::string FindAnchor(absl::string_view text) {
     if (!LookupAssoc(c).empty() || !LookupFlow(c).empty()) return c;
   }
   return "";
+}
+
+// The last few distinct content words of `text`, newest first.
+std::vector<std::string> RecentWords(absl::string_view text, size_t limit) {
+  const std::vector<std::string> words = TopicMemory::ExtractWords(text);
+  std::vector<std::string> out;
+  for (auto it = words.rbegin(); it != words.rend() && out.size() < limit;
+       ++it) {
+    if (std::find(out.begin(), out.end(), *it) == out.end()) {
+      out.push_back(*it);
+    }
+  }
+  return out;
+}
+
+// True when the text ends a sentence (so a closing phrase fits).
+bool EndsSentence(absl::string_view text) {
+  while (!text.empty() && (text.back() == ' ' || text.back() == '\n' ||
+                           text.back() == '\t' || text.back() == '\r')) {
+    text.remove_suffix(1);
+  }
+  static constexpr absl::string_view kMarks[] = {"。", "！", "？", "!", "?",
+                                                 "．", "."};
+  for (absl::string_view mark : kMarks) {
+    if (EndsWith(text, mark)) return true;
+  }
+  return false;
+}
+
+void MergeMax(std::vector<std::pair<std::string, double>>* topics,
+              const std::string& word, double weight) {
+  for (auto& entry : *topics) {
+    if (entry.first == word) {
+      entry.second = std::max(entry.second, weight);
+      return;
+    }
+  }
+  topics->emplace_back(word, weight);
 }
 
 }  // namespace
@@ -174,12 +224,52 @@ std::string ContinuationDecoder::StripTrailingParticles(
   return std::string(s);
 }
 
+// static
+ContinuationContext ContinuationDecoder::ContextOf(
+    const commands::Context& context) {
+  ContinuationContext out;
+  out.app = AppTone::NormalizeExeName(context.application_exe_name());
+  out.tone = AppTone::Resolve(out.app, context.foreground_window_title());
+  out.following_text = context.following_text();
+  return out;
+}
+
+// static
+bool ContinuationDecoder::IsSuppressedField(const ConversionRequest& request) {
+  switch (request.composer().GetInputFieldType()) {
+    case commands::Context::PASSWORD:
+    case commands::Context::NUMBER:
+    case commands::Context::TEL:
+      return true;
+    default:
+      break;
+  }
+  return request.context().non_prose_input_field();
+}
+
+// static
+std::string ContinuationDecoder::PrecedingTextOf(
+    const ConversionRequest& request) {
+  const absl::string_view preceding = request.context().preceding_text();
+  if (!preceding.empty()) return std::string(preceding);
+  return std::string(request.converter_history_value(-1));
+}
+
 std::vector<std::pair<std::string, double>> ContinuationDecoder::Suggest(
-    absl::string_view history, int64_t now_seconds) const {
+    absl::string_view history, int64_t now_seconds,
+    const ContinuationContext& context) const {
   std::vector<std::pair<std::string, double>> out;
   const std::string tail = LastChars(history, kHistoryChars);
   if (tail.empty()) return out;
-  const std::string recent = LastChars(history, kRepeatWindowChars);
+  std::string recent = LastChars(history, kRepeatWindowChars);
+  // What follows the cursor is not offered again either.
+  std::string following_head;
+  if (!context.following_text.empty()) {
+    const size_t len = Util::CharsLen(context.following_text);
+    following_head = std::string(Util::Utf8SubString(
+        context.following_text, 0, std::min(len, kFollowingChars)));
+    absl::StrAppend(&recent, "\n", following_head);
+  }
 
   const std::string anchor = FindAnchor(StripTrailingParticles(tail));
 
@@ -192,17 +282,45 @@ std::vector<std::pair<std::string, double>> ContinuationDecoder::Suggest(
       scores[word] += kFlowWeight * score / kFlowUnit;
     }
   }
-  for (const auto& [topic, weight] : memory_->Topics(now_seconds, kTopicLimit)) {
+
+  // Topics: the last 30 minutes (same application first), plus the words of
+  // the sentence being written and the words after the cursor.
+  std::vector<std::pair<std::string, double>> topics =
+      memory_->Topics(now_seconds, kTopicLimit, context.app);
+  for (const std::string& word :
+       RecentWords(LastChars(history, kContextChars), kContextWords)) {
+    MergeMax(&topics, word, kContextTopicWeight);
+  }
+  for (const std::string& word :
+       RecentWords(following_head, kContextWords)) {
+    MergeMax(&topics, word, kFollowingTopicWeight);
+  }
+  for (const auto& [topic, weight] : topics) {
     if (topic == anchor) continue;
     for (const auto& [word, score] : LookupAssoc(topic)) {
       scores[word] += kTopicWeight * weight * score / kAssocUnit;
     }
   }
 
+  // Tone words (endings / closing phrases) of the application.
+  std::unordered_map<std::string, double> tone_scores;
+  if (context.tone != Tone::kDefault) {
+    const std::string tone_recent = LastChars(history, kToneRepeatWindowChars);
+    for (const auto& [word, score] :
+         AppTone::Words(context.tone, EndsSentence(history))) {
+      if (tone_recent.find(word) != std::string::npos) continue;
+      tone_scores[word] = score / kToneUnit;
+      scores[word] += score / kToneUnit;
+    }
+  }
+
   for (const auto& [word, score] : scores) {
     if (word == anchor) continue;
-    // Do not offer what has just been typed again (no loops).
-    if (recent.find(word) != std::string::npos) continue;
+    const bool is_tone = tone_scores.count(word) > 0;
+    // Do not offer what has just been typed again (no loops). Tone words are
+    // short and common, so only the very last characters count for them.
+    if (!is_tone && recent.find(word) != std::string::npos) continue;
+    if (is_tone && following_head.compare(0, word.size(), word) == 0) continue;
     if (!anchor.empty() && anchor.find(word) != std::string::npos) continue;
     if (anchor.empty() && score < kTopicOnlyThreshold) continue;
     out.emplace_back(word, score);
@@ -211,24 +329,34 @@ std::vector<std::pair<std::string, double>> ContinuationDecoder::Suggest(
     if (a.second != b.second) return a.second > b.second;
     return a.first < b.first;
   });
+  // At most kMaxToneResults tone words, then the overall limit.
   const size_t limit = anchor.empty() ? kMaxTopicOnlyResults : kMaxResults;
-  if (out.size() > limit) out.resize(limit);
-  return out;
+  std::vector<std::pair<std::string, double>> limited;
+  size_t tone_count = 0;
+  for (auto& entry : out) {
+    if (limited.size() >= limit) break;
+    if (tone_scores.count(entry.first) > 0) {
+      if (tone_count >= kMaxToneResults) continue;
+      ++tone_count;
+    }
+    limited.push_back(std::move(entry));
+  }
+  return limited;
 }
 
 std::vector<Result> ContinuationDecoder::Decode(
     const ConversionRequest& request) const {
-  if (request.composer().GetInputFieldType() == commands::Context::PASSWORD) {
-    return {};
-  }
-  absl::string_view history = request.converter_history_value(-1);
-  if (history.empty()) history = request.context().preceding_text();
+  if (IsSuppressedField(request)) return {};
+  const std::string history = PrecedingTextOf(request);
   if (history.empty()) return {};
   MaybeLoadPersonalData();
+  AppTone::MaybeLoadUserData();
 
   std::vector<Result> results;
   int wcost = kBaseWcost;
-  for (const auto& [word, score] : Suggest(history, NowSeconds())) {
+  const ContinuationContext context = ContextOf(request.context());
+  for (const auto& [word, score] :
+       Suggest(history, NowSeconds(), context)) {
     Result result;
     result.SetTypesAndTokenAttributes(SUFFIX, Token::NONE);
     result.attributes |= converter::Attribute::DISABLE_RESCORING;
@@ -247,9 +375,9 @@ void ContinuationDecoder::RecordCommit(
     const ConversionRequest& request, absl::Span<const Result> committed) const {
   if (committed.empty()) return;
   if (request.incognito_mode()) return;
-  if (request.composer().GetInputFieldType() == commands::Context::PASSWORD) {
-    return;
-  }
+  if (IsSuppressedField(request)) return;
+  // Text from a private field must not be kept, not even in RAM.
+  if (request.context().is_private_input()) return;
   if (request.config().history_learning_level() ==
       config::Config::NO_HISTORY) {
     return;
@@ -262,16 +390,25 @@ void ContinuationDecoder::RecordCommit(
     }
     absl::StrAppend(&text, r.value);
   }
-  memory_->Record(text, NowSeconds());
+  // Only the application name is kept (never the window title).
+  memory_->Record(text, NowSeconds(),
+                  AppTone::NormalizeExeName(
+                      request.context().application_exe_name()));
 }
 
 std::unordered_map<std::string, double> ContinuationDecoder::TopicBoostWeights(
-    int64_t now_seconds) const {
+    int64_t now_seconds, absl::string_view app,
+    absl::string_view context_text) const {
   std::unordered_map<std::string, double> boost;
-  if (memory_->size() == 0) return boost;
+  if (memory_->size() == 0 && context_text.empty()) return boost;
   MaybeLoadPersonalData();
-  for (const auto& [topic, weight] :
-       memory_->Topics(now_seconds, kBoostTopicLimit)) {
+  std::vector<std::pair<std::string, double>> topics =
+      memory_->Topics(now_seconds, kBoostTopicLimit, app);
+  for (const std::string& word :
+       RecentWords(LastChars(context_text, kContextChars), kContextWords)) {
+    MergeMax(&topics, word, kContextTopicWeight);
+  }
+  for (const auto& [topic, weight] : topics) {
     double& self = boost[topic];
     self = std::max(self, weight);
     for (const auto& [word, score] : LookupAssoc(topic)) {
@@ -280,6 +417,15 @@ std::unordered_map<std::string, double> ContinuationDecoder::TopicBoostWeights(
     }
   }
   return boost;
+}
+
+std::unordered_map<std::string, double> ContinuationDecoder::TopicBoostWeights(
+    const ConversionRequest& request, int64_t now_seconds) const {
+  if (IsSuppressedField(request)) return {};
+  return TopicBoostWeights(
+      now_seconds,
+      AppTone::NormalizeExeName(request.context().application_exe_name()),
+      request.context().preceding_text());
 }
 
 }  // namespace mozc::prediction

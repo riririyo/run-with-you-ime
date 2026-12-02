@@ -1,0 +1,38 @@
+// Run with you: tone -> words that fit the end of a phrase or sentence.
+// {tone, position, word, score 1..99}
+//   position: "open"   = the text before the cursor does not end a sentence
+//             "closed" = it ends with a sentence-final mark (。 ! ? ...)
+//             "any"    = both
+// General-purpose data, no user data.
+{"polite", "open", "よろしくお願いいたします", 72},
+{"polite", "open", "につきまして", 70},
+{"polite", "open", "お願いいたします", 58},
+{"polite", "open", "いただけますか", 60},
+{"polite", "open", "いただけますでしょうか", 52},
+{"polite", "open", "です", 55},
+{"polite", "open", "ます", 50},
+{"polite", "open", "でございます", 45},
+{"polite", "closed", "よろしくお願いいたします", 90},
+{"polite", "closed", "お願いいたします", 70},
+{"polite", "closed", "ご確認ください", 60},
+{"polite", "closed", "ありがとうございます", 55},
+{"casual", "open", "だよ", 70},
+{"casual", "open", "じゃん", 66},
+{"casual", "open", "w", 62},
+{"casual", "open", "だね", 60},
+{"casual", "open", "かな", 50},
+{"casual", "open", "よね", 45},
+{"casual", "closed", "w", 70},
+{"casual", "closed", "笑", 60},
+{"casual", "closed", "ありがと", 50},
+{"casual", "closed", "草", 40},
+{"instruction", "open", "してください", 70},
+{"instruction", "open", "教えて", 66},
+{"instruction", "open", "まとめて", 64},
+{"instruction", "open", "書いて", 55},
+{"instruction", "open", "説明して", 55},
+{"instruction", "open", "作って", 50},
+{"instruction", "closed", "教えてください", 70},
+{"instruction", "closed", "まとめてください", 66},
+{"instruction", "closed", "箇条書きで", 55},
+{"instruction", "closed", "簡潔に", 50},

@@ -96,6 +96,8 @@ class SurroudingTextUpdater final : public TipComImplements<ITfEditSession> {
               selected_range.get(), edit_cookie, &input_scopes))) {
         result_.is_private_input_scope =
             TipSurroundingTextUtil::ContainsPrivateInputScope(input_scopes);
+        result_.is_non_prose_input_scope =
+            TipSurroundingTextUtil::ContainsNonProseInputScope(input_scopes);
 
         if (TipSurroundingTextUtil::ContainsPasswordInputScope(input_scopes)) {
           result_.is_password_input_scope = true;
@@ -503,6 +505,27 @@ bool TipSurroundingTextUtil::ContainsPrivateInputScope(
   for (const InputScope input_scope : input_scopes) {
     if (input_scope == IS_PRIVATE) {
       return true;
+    }
+  }
+  return false;
+}
+
+bool TipSurroundingTextUtil::ContainsNonProseInputScope(
+    const std::vector<InputScope>& input_scopes) {
+  for (const InputScope input_scope : input_scopes) {
+    switch (input_scope) {
+      case IS_URL:
+      case IS_EMAIL_USERNAME:
+      case IS_EMAIL_SMTPEMAILADDRESS:
+      case IS_DIGITS:
+      case IS_NUMBER:
+      case IS_TELEPHONE_FULLTELEPHONENUMBER:
+      case IS_TELEPHONE_COUNTRYCODE:
+      case IS_TELEPHONE_AREACODE:
+      case IS_TELEPHONE_LOCALNUMBER:
+        return true;
+      default:
+        break;
     }
   }
   return false;

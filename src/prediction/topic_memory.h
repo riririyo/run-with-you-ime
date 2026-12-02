@@ -73,15 +73,26 @@ class TopicMemory {
   // `text`. Hiragana-only text, symbols and spaces are ignored.
   static std::vector<std::string> ExtractWords(absl::string_view text);
 
-  // Remembers the words of `text` as of `now_seconds` (unix time).
-  void Record(absl::string_view text, int64_t now_seconds);
+  // A topic typed in the same application counts fully, one typed in another
+  // application counts this much. Without an application name (empty) on
+  // either side every topic counts fully.
+  static constexpr double kSameAppFactor = 1.0;
+  static constexpr double kOtherAppFactor = 0.6;
+
+  // Remembers the words of `text` as of `now_seconds` (unix time), typed in
+  // the application `app` (e.g. "slack.exe"; empty when unknown). Only the
+  // application name is kept, never a window title.
+  void Record(absl::string_view text, int64_t now_seconds,
+              absl::string_view app = "");
 
   // Returns the weight in [0, 1] of `word`, 0 when unknown or expired.
-  double Weight(absl::string_view word, int64_t now_seconds) const;
+  // `app` is the application being typed in now (see kOtherAppFactor).
+  double Weight(absl::string_view word, int64_t now_seconds,
+                absl::string_view app = "") const;
 
   // Returns the live words, strongest first, at most `limit` of them.
-  std::vector<std::pair<std::string, double>> Topics(int64_t now_seconds,
-                                                     size_t limit) const;
+  std::vector<std::pair<std::string, double>> Topics(
+      int64_t now_seconds, size_t limit, absl::string_view app = "") const;
 
   void Clear();
   size_t size() const;
@@ -97,6 +108,8 @@ class TopicMemory {
 
   double CurrentWeightLocked(const Entry& entry, int64_t now_seconds) const;
 
+  // Key: application name, '\n', word. The application part is empty when it
+  // is unknown.
   mutable std::mutex mutex_;
   std::unordered_map<std::string, Entry> words_;
 };

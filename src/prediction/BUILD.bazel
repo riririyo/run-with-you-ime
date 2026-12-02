@@ -1006,6 +1006,25 @@ mozc_cc_test(
 )
 
 mozc_cc_library(
+    name = "app_tone",
+    srcs = [
+        "app_tone.cc",
+        "//data/continuation:app_tone_apps.inc",
+        "//data/continuation:app_tone_titles.inc",
+        "//data/continuation:tone_words.inc",
+    ],
+    hdrs = ["app_tone.h"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//base:clock",
+        "//base:file_util",
+        "//base:system_util",
+        "@com_google_absl//absl/strings:string_view",
+        "@com_google_absl//absl/time",
+    ],
+)
+
+mozc_cc_library(
     name = "continuation_data",
     srcs = [
         "continuation_data.cc",
@@ -1025,6 +1044,7 @@ mozc_cc_library(
     hdrs = ["continuation_decoder.h"],
     visibility = ["//:__subpackages__"],
     deps = [
+        ":app_tone",
         ":continuation_data",
         ":result",
         ":topic_memory",
@@ -1048,6 +1068,7 @@ mozc_cc_test(
     name = "continuation_decoder_test",
     srcs = ["continuation_decoder_test.cc"],
     deps = [
+        ":app_tone",
         ":continuation_data",
         ":continuation_decoder",
         ":result",

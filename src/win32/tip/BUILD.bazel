@@ -416,6 +416,7 @@ mozc_cc_library(
     tags = MOZC_TAGS.WIN_ONLY,
     target_compatible_with = ["@platforms//os:windows"],
     deps = [
+        ":tip_application_info",
         ":tip_edit_session",
         ":tip_input_mode_manager",
         ":tip_mode_indicator_key",
@@ -1036,6 +1037,32 @@ mozc_cc_test(
     target_compatible_with = ["@platforms//os:windows"],
     deps = [
         ":tip_zenz_context_request",
+        "//protocol:commands_cc_proto",
+        "//testing:gunit_main",
+    ],
+)
+
+# Run with you: which application the user is typing in.
+mozc_cc_library(
+    name = "tip_application_info",
+    srcs = ["tip_application_info.cc"],
+    hdrs = ["tip_application_info.h"],
+    tags = MOZC_TAGS.WIN_ONLY,
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [
+        "//base/win32:wide_char",
+        "//protocol:commands_cc_proto",
+    ],
+)
+
+mozc_cc_test(
+    name = "tip_application_info_test",
+    size = "small",
+    srcs = ["tip_application_info_test.cc"],
+    tags = MOZC_TAGS.WIN_ONLY,
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [
+        ":tip_application_info",
         "//protocol:commands_cc_proto",
         "//testing:gunit_main",
     ],

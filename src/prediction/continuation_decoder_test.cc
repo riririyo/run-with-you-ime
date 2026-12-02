@@ -45,6 +45,7 @@
 #include "converter/attribute.h"
 #include "data_manager/testing/mock_data_manager.h"
 #include "engine/modules.h"
+#include "prediction/app_tone.h"
 #include "prediction/continuation_data.h"
 #include "prediction/result.h"
 #include "prediction/topic_memory.h"
@@ -100,6 +101,7 @@ class ContinuationDecoderTest : public ::testing::Test {
   void TearDown() override {
     Clock::SetClockForUnitTest(nullptr);
     ClearPersonalData();
+    AppTone::ClearUserData();
     TopicMemory::Global().Clear();
   }
   std::unique_ptr<ClockMock> clock_;
@@ -318,6 +320,293 @@ TEST_F(ContinuationDecoderTest, RepeatedTappingDoesNotLoop) {
       memory.Record(top, 1'800'000'000);
     }
   }
+}
+
+// ---- application tone ----
+
+ConversionRequest RequestIn(const std::string& exe, const std::string& title,
+                            const std::string& history_value,
+                            const std::string& preceding_text,
+                            const composer::Composer& composer) {
+  commands::Context context;
+  if (!exe.empty()) context.set_application_exe_name(exe);
+  if (!title.empty()) context.set_foreground_window_title(title);
+  if (!preceding_text.empty()) context.set_preceding_text(preceding_text);
+  Result history;
+  history.key = history_value;
+  history.value = history_value;
+  ConversionRequestBuilder builder;
+  builder.SetComposer(composer).SetContext(context);
+  if (!history_value.empty()) builder.SetHistoryResult(history);
+  return builder.Build();
+}
+
+TEST_F(ContinuationDecoderTest, ToneIsChosenFromTheApplicationName) {
+  EXPECT_GE(AppTone::BuiltInAppCount(), 12);
+  EXPECT_EQ(AppTone::Resolve("slack.exe", ""), Tone::kPolite);
+  EXPECT_EQ(AppTone::Resolve("SLACK.EXE", ""), Tone::kPolite);
+  EXPECT_EQ(AppTone::Resolve("ms-teams.exe", ""), Tone::kPolite);
+  EXPECT_EQ(AppTone::Resolve("Teams.exe", ""), Tone::kPolite);
+  EXPECT_EQ(AppTone::Resolve("OUTLOOK.EXE", ""), Tone::kPolite);
+  EXPECT_EQ(AppTone::Resolve("olk.exe", ""), Tone::kPolite);
+  EXPECT_EQ(AppTone::Resolve("WINWORD.EXE", ""), Tone::kPolite);
+  EXPECT_EQ(AppTone::Resolve("POWERPNT.EXE", ""), Tone::kPolite);
+  EXPECT_EQ(AppTone::Resolve("EXCEL.EXE", ""), Tone::kPolite);
+  EXPECT_EQ(AppTone::Resolve("LINE.exe", ""), Tone::kCasual);
+  EXPECT_EQ(AppTone::Resolve("Discord.exe", ""), Tone::kCasual);
+  EXPECT_EQ(AppTone::Resolve("claude.exe", ""), Tone::kInstruction);
+  EXPECT_EQ(AppTone::Resolve("ChatGPT.exe", ""), Tone::kInstruction);
+  // A full path is fine; unknown applications and browsers are the default.
+  EXPECT_EQ(AppTone::Resolve("C:\\Program Files\\Slack\\slack.exe", ""),
+            Tone::kPolite);
+  EXPECT_EQ(AppTone::Resolve("notepad.exe", ""), Tone::kDefault);
+  EXPECT_EQ(AppTone::Resolve("chrome.exe", ""), Tone::kDefault);
+  EXPECT_EQ(AppTone::Resolve("", ""), Tone::kDefault);
+}
+
+TEST_F(ContinuationDecoderTest, BrowserTitleIsOnlyUsedForTheTone) {
+  EXPECT_EQ(AppTone::Resolve("chrome.exe", "受信トレイ - Gmail - Google Chrome"),
+            Tone::kPolite);
+  EXPECT_EQ(AppTone::Resolve("msedge.exe", "ChatGPT - Microsoft Edge"),
+            Tone::kInstruction);
+  // ASCII keywords match whole words only.
+  EXPECT_EQ(AppTone::Resolve("chrome.exe", "Online shop - Google Chrome"),
+            Tone::kDefault);
+  EXPECT_EQ(AppTone::Resolve("chrome.exe", "LINE - Google Chrome"),
+            Tone::kCasual);
+  // A row for the executable wins over the title.
+  EXPECT_EQ(AppTone::Resolve("line.exe", "Gmail"), Tone::kCasual);
+  // The decoder context keeps no title.
+  commands::Context context;
+  context.set_application_exe_name("chrome.exe");
+  context.set_foreground_window_title("Gmail");
+  const ContinuationContext cc = ContinuationDecoder::ContextOf(context);
+  EXPECT_EQ(cc.tone, Tone::kPolite);
+  EXPECT_EQ(cc.app, "chrome.exe");
+}
+
+TEST_F(ContinuationDecoderTest, PoliteApplicationRaisesPoliteClosings) {
+  TopicMemory memory;
+  const ContinuationDecoder decoder(&memory);
+  ContinuationContext polite;
+  polite.app = "slack.exe";
+  polite.tone = Tone::kPolite;
+  const auto words = decoder.Suggest("明日の会議の件", 1'800'000'000, polite);
+  EXPECT_TRUE(Has(words, "よろしくお願いいたします"));
+  EXPECT_LE(words.size(), ContinuationDecoder::kMaxResults);
+  size_t tone_words = 0;
+  for (const auto& [w, s] : words) {
+    for (const auto& [t, ts] : AppTone::Words(Tone::kPolite, false)) {
+      if (w == t) ++tone_words;
+    }
+  }
+  EXPECT_LE(tone_words, ContinuationDecoder::kMaxToneResults);
+  // After a full stop the closing phrase is even more natural.
+  const auto closed =
+      decoder.Suggest("資料を送付しました。", 1'800'000'000, polite);
+  EXPECT_TRUE(Has(closed, "よろしくお願いいたします"));
+}
+
+TEST_F(ContinuationDecoderTest, CasualAndDefaultApplicationsDoNotGetThem) {
+  TopicMemory memory;
+  const ContinuationDecoder decoder(&memory);
+  ContinuationContext casual;
+  casual.app = "line.exe";
+  casual.tone = Tone::kCasual;
+  const auto words = decoder.Suggest("明日の会議の件", 1'800'000'000, casual);
+  EXPECT_FALSE(Has(words, "よろしくお願いいたします"));
+  EXPECT_FALSE(Has(words, "いただけますか"));
+  EXPECT_TRUE(Has(words, "だよ") || Has(words, "じゃん") || Has(words, "w"));
+  const auto plain = decoder.Suggest("明日の会議の件", 1'800'000'000);
+  EXPECT_FALSE(Has(plain, "よろしくお願いいたします"));
+  EXPECT_FALSE(Has(plain, "だよ"));
+  ContinuationContext instruction;
+  instruction.tone = Tone::kInstruction;
+  const auto asks =
+      decoder.Suggest("明日の会議の件", 1'800'000'000, instruction);
+  EXPECT_TRUE(Has(asks, "教えて") || Has(asks, "してください") ||
+              Has(asks, "まとめて"));
+  EXPECT_FALSE(Has(asks, "よろしくお願いいたします"));
+}
+
+TEST_F(ContinuationDecoderTest, ToneWordsAreNotOfferedTwiceInARow) {
+  TopicMemory memory;
+  const ContinuationDecoder decoder(&memory);
+  ContinuationContext polite;
+  polite.tone = Tone::kPolite;
+  const auto words = decoder.Suggest(
+      "明日の会議の件、よろしくお願いいたします", 1'800'000'000, polite);
+  EXPECT_FALSE(Has(words, "よろしくお願いいたします"));
+}
+
+TEST_F(ContinuationDecoderTest, DecodeUsesTheApplicationOfTheRequest) {
+  composer::Composer composer;
+  const ContinuationDecoder decoder;
+  const std::vector<Result> in_slack =
+      decoder.Decode(RequestIn("slack.exe", "", "明日の会議の件", "", composer));
+  EXPECT_TRUE(HasValue(in_slack, "よろしくお願いいたします"));
+  const std::vector<Result> in_line =
+      decoder.Decode(RequestIn("LINE.exe", "", "明日の会議の件", "", composer));
+  EXPECT_FALSE(HasValue(in_line, "よろしくお願いいたします"));
+  const std::vector<Result> nowhere =
+      decoder.Decode(RequestIn("", "", "明日の会議の件", "", composer));
+  EXPECT_FALSE(HasValue(nowhere, "よろしくお願いいたします"));
+}
+
+TEST_F(ContinuationDecoderTest, UserFileOverridesTheBuiltInTone) {
+  TopicMemory memory;
+  const ContinuationDecoder decoder(&memory);
+  EXPECT_EQ(AppTone::UserSize(), 0);
+  const size_t n = AppTone::SetUserData(
+      "# my settings\n"
+      "app\tslack.exe\tcasual\n"
+      "app\tnotepad.exe\tていねい\n"
+      "title\tcybozu\tpolite\n"
+      "word\tcasual\tそれな\t99\n"
+      "app\tbroken.exe\tnot-a-tone\n"
+      "word\tpolite\tonly\n");
+  EXPECT_EQ(n, 4);
+  EXPECT_EQ(AppTone::UserSize(), 4);
+  EXPECT_EQ(AppTone::Resolve("slack.exe", ""), Tone::kCasual);
+  EXPECT_EQ(AppTone::Resolve("Notepad.exe", ""), Tone::kPolite);
+  EXPECT_EQ(AppTone::Resolve("chrome.exe", "Cybozu Office"), Tone::kPolite);
+  EXPECT_EQ(AppTone::Resolve("broken.exe", ""), Tone::kDefault);
+  // Other rows are untouched.
+  EXPECT_EQ(AppTone::Resolve("winword.exe", ""), Tone::kPolite);
+  // Slack now behaves like a casual application, and the added word shows up.
+  composer::Composer composer;
+  const std::vector<Result> in_slack =
+      decoder.Decode(RequestIn("slack.exe", "", "明日の会議の件", "", composer));
+  EXPECT_FALSE(HasValue(in_slack, "よろしくお願いいたします"));
+  EXPECT_TRUE(HasValue(in_slack, "それな"));
+  AppTone::ClearUserData();
+  EXPECT_EQ(AppTone::Resolve("slack.exe", ""), Tone::kPolite);
+}
+
+TEST_F(ContinuationDecoderTest, SameApplicationTopicIsStrongerThanAnother) {
+  TopicMemory memory;
+  const ContinuationDecoder decoder(&memory);
+  const int64_t now = 1'800'000'000;
+  memory.Record("サッカー", now, "slack.exe");
+  ContinuationContext same;
+  same.app = "slack.exe";
+  ContinuationContext other;
+  other.app = "line.exe";
+  const auto in_same = decoder.Suggest("きのうは", now, same);
+  const auto in_other = decoder.Suggest("きのうは", now, other);
+  ASSERT_FALSE(in_same.empty());
+  // 0.6 of the weight: weaker, so it needs more evidence to be shown.
+  double best_same = in_same.front().second;
+  double best_other = in_other.empty() ? 0.0 : in_other.front().second;
+  EXPECT_GT(best_same, best_other);
+  const auto boost_same = decoder.TopicBoostWeights(now, "slack.exe");
+  const auto boost_other = decoder.TopicBoostWeights(now, "line.exe");
+  EXPECT_DOUBLE_EQ(boost_same.at("サッカー"), 1.0);
+  EXPECT_NEAR(boost_other.at("サッカー"), 0.6, 1e-9);
+}
+
+TEST_F(ContinuationDecoderTest, RecordCommitRemembersTheApplication) {
+  composer::Composer composer;
+  const ContinuationDecoder decoder;
+  const ConversionRequest request =
+      RequestIn("Slack.EXE", "secret title", "", "", composer);
+  decoder.RecordCommit(request, {Committed("サッカー")});
+  const int64_t now = ContinuationDecoder::NowSeconds();
+  EXPECT_DOUBLE_EQ(TopicMemory::Global().Weight("サッカー", now, "slack.exe"),
+                   1.0);
+  EXPECT_NEAR(TopicMemory::Global().Weight("サッカー", now, "line.exe"), 0.6,
+              1e-9);
+}
+
+TEST_F(ContinuationDecoderTest, SurroundingTextIsUsedAsContext) {
+  TopicMemory memory;
+  const ContinuationDecoder decoder(&memory);
+  const int64_t now = 1'800'000'000;
+  // No known word right before the cursor, but the sentence so far is about
+  // soccer: related words are offered even though nothing was committed.
+  const auto with_context =
+      decoder.Suggest("サッカーの試合でゴールを決めた、そのあと", now);
+  EXPECT_FALSE(with_context.empty());
+  EXPECT_TRUE(decoder.Suggest("そのあと", now).empty());
+  // A word that follows the cursor is not offered again.
+  ContinuationContext context;
+  context.following_text = "アルバムを聴いた";
+  const auto before = decoder.Suggest("小沢健二の", now);
+  ASSERT_TRUE(Has(before, "アルバム"));
+  const auto after = decoder.Suggest("小沢健二の", now, context);
+  EXPECT_FALSE(Has(after, "アルバム"));
+}
+
+TEST_F(ContinuationDecoderTest, PrecedingTextWinsOverTheLastCommit) {
+  composer::Composer composer;
+  // The cursor was moved into another sentence: the application's text wins.
+  const ConversionRequest moved =
+      RequestIn("", "", "東京の", "小沢健二の", composer);
+  EXPECT_EQ(ContinuationDecoder::PrecedingTextOf(moved), "小沢健二の");
+  const std::vector<Result> results = ContinuationDecoder().Decode(moved);
+  EXPECT_TRUE(HasValue(results, "アルバム") || HasValue(results, "音楽活動") ||
+              HasValue(results, "シングル"));
+  // Applications without surrounding text keep the old behavior.
+  const ConversionRequest plain =
+      RequestIn("", "", "小沢健二の", "", composer);
+  EXPECT_EQ(ContinuationDecoder::PrecedingTextOf(plain), "小沢健二の");
+}
+
+TEST_F(ContinuationDecoderTest, SurroundingTextRaisesTypingBoost) {
+  TopicMemory memory;
+  const ContinuationDecoder decoder(&memory);
+  const int64_t now = 1'800'000'000;
+  EXPECT_TRUE(decoder.TopicBoostWeights(now, "", "").empty());
+  const auto boost = decoder.TopicBoostWeights(now, "", "サッカーの試合で");
+  EXPECT_NEAR(boost.at("サッカー"), 1.0, 1e-9);
+  EXPECT_GT(boost.count("ボール") + boost.count("ゴール"), 0);
+}
+
+TEST_F(ContinuationDecoderTest, NoCandidatesInEmailUrlNumberFields) {
+  composer::Composer composer;
+  const ContinuationDecoder decoder;
+  commands::Context context;
+  context.set_non_prose_input_field(true);
+  context.set_application_exe_name("slack.exe");
+  Result history;
+  history.key = history.value = "小沢健二の";
+  const ConversionRequest email = ConversionRequestBuilder()
+                                      .SetComposer(composer)
+                                      .SetContext(context)
+                                      .SetHistoryResult(history)
+                                      .Build();
+  EXPECT_TRUE(ContinuationDecoder::IsSuppressedField(email));
+  EXPECT_TRUE(decoder.Decode(email).empty());
+  EXPECT_TRUE(decoder.TopicBoostWeights(email, 1'800'000'000).empty());
+  decoder.RecordCommit(email, {Committed("サッカー")});
+  EXPECT_EQ(TopicMemory::Global().size(), 0);
+
+  composer::Composer number_composer;
+  number_composer.SetInputFieldType(commands::Context::NUMBER);
+  const ConversionRequest number = ConversionRequestBuilder()
+                                       .SetComposer(number_composer)
+                                       .SetHistoryResult(history)
+                                       .Build();
+  EXPECT_TRUE(decoder.Decode(number).empty());
+  composer::Composer tel_composer;
+  tel_composer.SetInputFieldType(commands::Context::TEL);
+  const ConversionRequest tel = ConversionRequestBuilder()
+                                    .SetComposer(tel_composer)
+                                    .SetHistoryResult(history)
+                                    .Build();
+  EXPECT_TRUE(decoder.Decode(tel).empty());
+}
+
+TEST_F(ContinuationDecoderTest, PrivateInputIsNotRecorded) {
+  composer::Composer composer;
+  commands::Context context;
+  context.set_is_private_input(true);
+  const ConversionRequest request = ConversionRequestBuilder()
+                                        .SetComposer(composer)
+                                        .SetContext(context)
+                                        .Build();
+  ContinuationDecoder().RecordCommit(request, {Committed("サッカー")});
+  EXPECT_EQ(TopicMemory::Global().size(), 0);
 }
 
 }  // namespace

@@ -15,6 +15,8 @@ text that Mozc itself received.
 | Topic memory (RAM only, half after 10 min, gone after 30 min) | `src/prediction/topic_memory.{h,cc}` |
 | General data: word -> topic words, word -> following words (from Wikipedia ja + dolly-ja, CC BY-SA) | `src/data/continuation/*.inc`, generator `gen_continuation_data.py`, `src/prediction/continuation_data.{h,cc}` |
 | Candidate logic (zero-query "next word", topic bonus for kana typing, recording of commits) | `src/prediction/continuation_decoder.{h,cc}` |
+| Which application (exe name, browser tab title) -> tone, tone -> endings | `src/prediction/app_tone.{h,cc}`, `src/data/continuation/{app_tone_apps,app_tone_titles,tone_words}.inc`, user file `app_tone_user.tsv` |
+| Windows client: exe name, browser caption, InputScope (e-mail / URL / number / telephone) | `src/win32/tip/tip_application_info.{h,cc}`, `tip_surrounding_text.{h,cc}`, `tip_keyevent_handler.cc`; new `Context` fields `application_exe_name`, `foreground_window_title`, `non_prose_input_field` in `src/protocol/commands.proto` |
 | Hooks | `zero_query_decoder.cc` (adds up to 4 candidates after a commit), `predictor.cc` (`Finish` records the commit), `dictionary_predictor.cc` (up to 300 cost bonus for topic words while typing kana) |
 | Windows defaults | `src/session/session_handler.cc` (zero-query suggestion on), `src/data/keymap/{ms-ime,atok,kotoeri}.tsv` (`ZeroQuerySuggestion` Down / Tab = PredictAndConvert) |
 | Display name "Run with you" (strings only) | `src/win32/tip/tip_resource.rc`, `src/win32/installer/installer_oss_64bit.wxs` |
@@ -39,6 +41,68 @@ text that Mozc itself received.
    mode, with `history_learning_level = NO_HISTORY`, or for results flagged
    `NO_LEARNING`.
 
+### Application-aware candidates (added in the second round)
+The TIP runs inside the application, so it knows the process executable name
+(`GetModuleFileNameW`) and, for web browsers only, the caption of the
+application's own foreground window. Both go to the Mozc server in the
+existing `Context` message. **The caption is only used to pick a tone. It is
+never stored, logged or kept in the topic memory.** The IME never looks at
+windows of other processes.
+
+1. **Tone per application.** The tone changes which endings / closing phrases
+   are added to the next-word candidates (at most 2 of the 4 candidates):
+
+   | Tone | Applications (default table) | Words that go up |
+   |---|---|---|
+   | polite (ていねい) | `slack.exe`, `ms-teams.exe`, `Teams.exe`, `OUTLOOK.EXE`, `olk.exe`, `WINWORD.EXE`, `POWERPNT.EXE`, `EXCEL.EXE` | よろしくお願いいたします, につきまして, いただけますか, です, ます, ご確認ください ... |
+   | casual (くだけた) | `LINE.exe`, `Discord.exe` | だよ, じゃん, w, だね, 笑 ... |
+   | instruction (指示文) | `claude.exe`, `ChatGPT.exe` | してください, 教えて, まとめて, 教えてください ... |
+   | default (ふつう) | everything else, and browsers without a recognised tab | nothing extra |
+
+   Executable names are matched case-insensitively. Browsers (chrome, msedge,
+   firefox, brave, vivaldi, opera, arc, ...) cannot be told apart by the
+   executable, so the default applies, except when the tab title has a known
+   word: Gmail / Outlook / Slack / Teams / メール -> polite; Discord / LINE /
+   Twitter / Instagram / TikTok -> casual; ChatGPT / Claude / Gemini / Copilot
+   / Perplexity -> instruction (ASCII words match whole words only).
+   After a sentence-final mark (。 ! ?) the closing phrases are used, otherwise
+   the "continue the phrase" ones. A tone word typed in the last 20 characters
+   is not offered again. Tables: `src/data/continuation/app_tone_apps.inc`,
+   `app_tone_titles.inc`, `tone_words.inc`.
+
+2. **Your own settings.** Create `app_tone_user.tsv` in the Mozc user profile
+   folder (Windows: `%USERPROFILE%\AppData\LocalLow\Mozc`). It is re-read
+   within a minute; delete the file to go back to the defaults. Tab separated,
+   `#` starts a comment, your rows win over the built-in ones:
+   ```
+   # exe name <TAB> tone            (polite / casual / instruction / default,
+   app	slack.exe	casual          #  or ていねい / くだけた / 指示 / ふつう)
+   app	notepad.exe	ていねい
+   # browser tab title keyword <TAB> tone
+   title	cybozu	polite
+   # extra word for a tone <TAB> score 1..99
+   word	casual	それな	80
+   ```
+
+3. **Topic memory knows the application.** A committed text is remembered
+   together with the executable name (nothing else). A topic from the same
+   application counts 1.0, a topic from another application 0.6 (the 10-minute
+   half-life, the 30-minute end, RAM only and "not in password fields" are
+   unchanged). If either name is unknown the topic counts fully.
+
+4. **Text around the cursor is context.** When the application exposes its
+   text (`tip_surrounding_text`), the text before the cursor is used instead of
+   only the last committed word: the next-word candidates fit a sentence even
+   when the cursor was put in the middle of it, the content words of the
+   sentence being written count as a topic (also for the small bonus while
+   typing kana), and a word that already follows the cursor is not offered.
+   These words are not stored. Applications without surrounding text behave as
+   before.
+
+5. **Field types.** No candidates are offered (and nothing is remembered) in
+   password, number, telephone, e-mail address and URL fields (TSF
+   InputScope). Fields marked private are not remembered either.
+
 ### Personal level-up
 ```
 python3 -I tools/run_with_you/levelup.py conversations.json --out ~/run_with_you_levelup
@@ -62,8 +126,31 @@ personal data. `--user-dictionary` also writes a Mozc dictionary import file
    (ボール, ゴール) can show up; 10 minutes later they are weaker, after 30
    minutes they are gone.
 4. Type "ぼ": "ボール" ranks a little higher right after a soccer commit.
+5. Tone: in Slack (or Outlook / Teams / Word) type and commit "明日の会議の件",
+   then press Down / Tab on the empty candidate list: polite endings such as
+   "よろしくお願いいたします" and "につきまして" are on the list. Do the same
+   in LINE or Discord: "だよ", "じゃん", "w" instead. In Claude / ChatGPT
+   desktop: "教えて", "してください", "まとめて".
+6. Edit the tone: put `app<TAB>slack.exe<TAB>casual` in `app_tone_user.tsv`
+   (see above), wait a minute and Slack behaves like LINE.
+7. Cursor in the middle: in Notepad write "サッカーの試合でゴールを決めた、"
+   and commit some more text, then move the cursor back into that sentence and
+   open the candidates: they follow the sentence, not only the last word.
+8. In an e-mail address or URL field (for example the address bar of a
+   browser) no continuation candidates appear.
 
 ## Known problems
+- **The application features were not tried on a real Windows PC either.**
+  CI builds the installer and the Linux tests cover the logic (tone, topic
+  memory per application, surrounding text, user file), but reading the
+  executable name and the browser caption inside real applications is only
+  compiled, not exercised. Sandboxed / UWP apps may report a host process
+  (for example `ApplicationFrameHost.exe`), which gets the default tone.
+- Browsers cannot be told apart by the executable name, so a web mail site is
+  polite only if the tab title contains a known word (the title depends on the
+  site and language). Use `title` rows in `app_tone_user.tsv` for others.
+- The tone only reorders / adds endings in the "next word" list; it does not
+  change kana conversion.
 - **Not verified on a real Windows PC.** The build and the Linux unit tests pass
   in CI, but whether the candidate window is drawn in the "nothing typed yet"
   state, and whether Down / Tab / Enter behave well there, could not be tried.

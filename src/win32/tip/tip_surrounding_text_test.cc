@@ -130,6 +130,20 @@ TEST(TipSurroundingTextUtilTest, ContainsPrivateInputScope) {
       std::vector<InputScope>{IS_URL, IS_PRIVATE, IS_HIRAGANA}));
 }
 
+TEST(TipSurroundingTextUtilTest, ContainsNonProseInputScope) {
+  EXPECT_FALSE(TipSurroundingTextUtil::ContainsNonProseInputScope({}));
+  EXPECT_FALSE(TipSurroundingTextUtil::ContainsNonProseInputScope(
+      std::vector<InputScope>{IS_DEFAULT, IS_HIRAGANA, IS_PASSWORD}));
+  EXPECT_TRUE(TipSurroundingTextUtil::ContainsNonProseInputScope(
+      std::vector<InputScope>{IS_URL}));
+  EXPECT_TRUE(TipSurroundingTextUtil::ContainsNonProseInputScope(
+      std::vector<InputScope>{IS_EMAIL_SMTPEMAILADDRESS}));
+  EXPECT_TRUE(TipSurroundingTextUtil::ContainsNonProseInputScope(
+      std::vector<InputScope>{IS_DEFAULT, IS_NUMBER}));
+  EXPECT_TRUE(TipSurroundingTextUtil::ContainsNonProseInputScope(
+      std::vector<InputScope>{IS_TELEPHONE_FULLTELEPHONENUMBER}));
+}
+
 TEST(TipSurroundingTextUtilTest, MeasureCharactersBackward) {
   {
     constexpr char kSource[] = "abcde";
