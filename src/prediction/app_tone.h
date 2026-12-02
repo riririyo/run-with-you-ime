@@ -74,10 +74,15 @@ class AppTone {
   // the user's "word" rows.
   static std::vector<std::pair<std::string, int>> Words(Tone tone, bool closed);
 
+  // True when the user turned the continuation candidates off for this
+  // application (`off<TAB>exe name` row of the user file).
+  static bool IsOff(absl::string_view exe_name);
+
   // User rows. One line per row, tab separated, '#' starts a comment:
   //   app    <exe name>   <tone>
   //   title  <keyword>    <tone>
   //   word   <tone>       <word>   <score>
+  //   off    <exe name>            (no continuation candidates in this app)
   // Replaces the previously loaded rows. Returns the number of valid rows.
   static size_t SetUserData(absl::string_view tsv);
   static void ClearUserData();

@@ -51,6 +51,7 @@
 #include "dictionary/dictionary_token.h"
 #include "prediction/app_tone.h"
 #include "prediction/continuation_data.h"
+#include "prediction/continuation_user.h"
 #include "prediction/result.h"
 #include "prediction/topic_memory.h"
 #include "protocol/commands.pb.h"
@@ -255,10 +256,32 @@ std::string ContinuationDecoder::PrecedingTextOf(
   return std::string(request.converter_history_value(-1));
 }
 
+// static
+bool ContinuationDecoder::IsEnabled(const ConversionRequest& request) {
+  return request.config().run_with_you_continuation();
+}
+
+// static
+bool ContinuationDecoder::IsTooShort(absl::string_view word) {
+  const size_t len = Util::CharsLen(word);
+  if (len <= 1) return true;
+  if (len == 2 && !Util::ContainsScriptType(word, Util::KANJI)) return true;
+  static constexpr absl::string_view kParticles[] = {
+      "について", "に関して", "によって", "において", "として", "による",
+      "から",     "まで",     "より",     "ので",     "のに",   "けど",
+      "でも",     "には",     "では",     "とは",     "への",   "での"};
+  for (absl::string_view p : kParticles) {
+    if (word == p) return true;
+  }
+  return false;
+}
+
 std::vector<std::pair<std::string, double>> ContinuationDecoder::Suggest(
     absl::string_view history, int64_t now_seconds,
-    const ContinuationContext& context) const {
+    const ContinuationContext& context, std::string* anchor_out) const {
   std::vector<std::pair<std::string, double>> out;
+  if (anchor_out != nullptr) anchor_out->clear();
+  if (AppTone::IsOff(context.app)) return out;
   const std::string tail = LastChars(history, kHistoryChars);
   if (tail.empty()) return out;
   std::string recent = LastChars(history, kRepeatWindowChars);
@@ -272,6 +295,7 @@ std::vector<std::pair<std::string, double>> ContinuationDecoder::Suggest(
   }
 
   const std::string anchor = FindAnchor(StripTrailingParticles(tail));
+  if (anchor_out != nullptr) *anchor_out = anchor;
 
   std::unordered_map<std::string, double> scores;
   if (!anchor.empty()) {
@@ -314,7 +338,11 @@ std::vector<std::pair<std::string, double>> ContinuationDecoder::Suggest(
     }
   }
 
-  for (const auto& [word, score] : scores) {
+  const double category_factor =
+      context.category > 0 ? ContinuationUser::CategoryFactor() : 0.0;
+  const double min_score = std::max(
+      context.min_score, anchor.empty() ? kTopicOnlyThreshold : kMinScore);
+  for (const auto& [word, base_score] : scores) {
     if (word == anchor) continue;
     const bool is_tone = tone_scores.count(word) > 0;
     // Do not offer what has just been typed again (no loops). Tone words are
@@ -322,7 +350,24 @@ std::vector<std::pair<std::string, double>> ContinuationDecoder::Suggest(
     if (!is_tone && recent.find(word) != std::string::npos) continue;
     if (is_tone && following_head.compare(0, word.size(), word) == 0) continue;
     if (!anchor.empty() && anchor.find(word) != std::string::npos) continue;
-    if (anchor.empty() && score < kTopicOnlyThreshold) continue;
+    // Removed by the user ("never show again").
+    if (ContinuationUser::IsSuppressed(word)) continue;
+    // Too short to be worth a place on the list (tone endings are curated).
+    if (!is_tone && IsTooShort(word)) continue;
+    // Ignored again and again in this context.
+    const int weight = ContinuationUser::LearnedWeight(anchor, word);
+    if (weight <= ContinuationUser::kHideWeight) continue;
+
+    double score = base_score;
+    // The user's own words come before the common ones.
+    if (IsPersonalWord(word)) score *= kPersonalFactor;
+    if (ContinuationUser::IsChosenWord(word)) score += kChosenWordBonus;
+    score += weight * ContinuationUser::kScorePerWeight;
+    if (category_factor > 0.0 && InCategory(context.category, word)) {
+      score += kCategoryBonus * category_factor;
+    }
+    // Only when confident.
+    if (score < min_score) continue;
     out.emplace_back(word, score);
   }
   std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) {
@@ -330,7 +375,8 @@ std::vector<std::pair<std::string, double>> ContinuationDecoder::Suggest(
     return a.first < b.first;
   });
   // At most kMaxToneResults tone words, then the overall limit.
-  const size_t limit = anchor.empty() ? kMaxTopicOnlyResults : kMaxResults;
+  size_t limit = anchor.empty() ? kMaxTopicOnlyResults : kMaxResults;
+  if (context.max_results > 0) limit = context.max_results;
   std::vector<std::pair<std::string, double>> limited;
   size_t tone_count = 0;
   for (auto& entry : out) {
@@ -346,20 +392,33 @@ std::vector<std::pair<std::string, double>> ContinuationDecoder::Suggest(
 
 std::vector<Result> ContinuationDecoder::Decode(
     const ConversionRequest& request) const {
+  if (!IsEnabled(request)) return {};
   if (IsSuppressedField(request)) return {};
   const std::string history = PrecedingTextOf(request);
   if (history.empty()) return {};
   MaybeLoadPersonalData();
   AppTone::MaybeLoadUserData();
+  ContinuationUser::MaybeLoad();
 
   std::vector<Result> results;
   int wcost = kBaseWcost;
-  const ContinuationContext context = ContextOf(request.context());
-  for (const auto& [word, score] :
-       Suggest(history, NowSeconds(), context)) {
+  ContinuationContext context = ContextOf(request.context());
+  context.category = static_cast<int>(request.config().run_with_you_category());
+  const int64_t now = NowSeconds();
+  std::string anchor;
+  const auto words = Suggest(history, now, context, &anchor);
+  // Remember what was offered: a later commit tells whether it was chosen or
+  // ignored (and the delete-candidate operation can find it).
+  std::vector<std::string> shown;
+  for (const auto& entry : words) shown.push_back(entry.first);
+  ContinuationUser::NoteShown(anchor, shown, now);
+  for (const auto& [word, score] : words) {
     Result result;
     result.SetTypesAndTokenAttributes(SUFFIX, Token::NONE);
     result.attributes |= converter::Attribute::DISABLE_RESCORING;
+    // Lets the user remove the candidate with the usual "delete from history"
+    // operation (it is added to continuation_suppress.tsv).
+    result.attributes |= converter::Attribute::USER_SEGMENT_HISTORY_REWRITER;
     result.key = word;
     result.value = word;
     result.wcost = wcost;
@@ -373,27 +432,44 @@ std::vector<Result> ContinuationDecoder::Decode(
 
 void ContinuationDecoder::RecordCommit(
     const ConversionRequest& request, absl::Span<const Result> committed) const {
+  if (!IsEnabled(request)) return;
   if (committed.empty()) return;
-  if (request.incognito_mode()) return;
-  if (IsSuppressedField(request)) return;
-  // Text from a private field must not be kept, not even in RAM.
-  if (request.context().is_private_input()) return;
-  if (request.config().history_learning_level() ==
-      config::Config::NO_HISTORY) {
+  const int64_t now = NowSeconds();
+  const std::string app =
+      AppTone::NormalizeExeName(request.context().application_exe_name());
+  // Nothing is learned or remembered here. What was offered is forgotten, so
+  // a later commit elsewhere does not count against it.
+  const auto skip = [&now]() {
+    ContinuationUser::NoteShown("", {}, now);
+  };
+  if (request.incognito_mode() || IsSuppressedField(request) ||
+      // Text from a private field must not be kept, not even in RAM.
+      request.context().is_private_input() ||
+      request.config().history_learning_level() ==
+          config::Config::NO_HISTORY ||
+      AppTone::IsOff(app)) {
+    skip();
     return;
   }
   std::string text;
+  std::vector<std::string> values;
   for (const Result& r : committed) {
     if (r.attributes & (converter::Attribute::NO_LEARNING |
                         converter::Attribute::NO_SUGGEST_LEARNING)) {
+      skip();
       return;
     }
     absl::StrAppend(&text, r.value);
+    values.push_back(r.value);
   }
+  values.push_back(text);
+  // Choosing a continuation candidate is a positive example; offered but
+  // ignored candidates a small negative one.
+  ContinuationUser::MaybeLoad();
+  ContinuationUser::NoteCommit(values, now);
+  ContinuationUser::FlushIfDue(now);
   // Only the application name is kept (never the window title).
-  memory_->Record(text, NowSeconds(),
-                  AppTone::NormalizeExeName(
-                      request.context().application_exe_name()));
+  memory_->Record(text, now, app);
 }
 
 std::unordered_map<std::string, double> ContinuationDecoder::TopicBoostWeights(
@@ -421,11 +497,13 @@ std::unordered_map<std::string, double> ContinuationDecoder::TopicBoostWeights(
 
 std::unordered_map<std::string, double> ContinuationDecoder::TopicBoostWeights(
     const ConversionRequest& request, int64_t now_seconds) const {
+  if (!IsEnabled(request)) return {};
   if (IsSuppressedField(request)) return {};
-  return TopicBoostWeights(
-      now_seconds,
-      AppTone::NormalizeExeName(request.context().application_exe_name()),
-      request.context().preceding_text());
+  const std::string app =
+      AppTone::NormalizeExeName(request.context().application_exe_name());
+  if (AppTone::IsOff(app)) return {};
+  return TopicBoostWeights(now_seconds, app,
+                           request.context().preceding_text());
 }
 
 }  // namespace mozc::prediction

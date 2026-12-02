@@ -521,6 +521,7 @@ mozc_cc_library(
     ],
     deps = [
         ":continuation_decoder",
+        ":continuation_user",
         ":decoder_util",
         ":dictionary_predictor",
         ":predictor_interface",
@@ -1030,11 +1031,26 @@ mozc_cc_library(
         "continuation_data.cc",
         "//data/continuation:continuation_assoc.inc",
         "//data/continuation:continuation_flow.inc",
+        "//data/continuation:category_words.inc",
     ],
     hdrs = ["continuation_data.h"],
     visibility = ["//:__subpackages__"],
     deps = [
         "@com_google_absl//absl/strings:string_view",
+    ],
+)
+
+mozc_cc_library(
+    name = "continuation_user",
+    srcs = ["continuation_user.cc"],
+    hdrs = ["continuation_user.h"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//base:clock",
+        "//base:file_util",
+        "//base:system_util",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/time",
     ],
 )
 
@@ -1046,6 +1062,7 @@ mozc_cc_library(
     deps = [
         ":app_tone",
         ":continuation_data",
+        ":continuation_user",
         ":result",
         ":topic_memory",
         "//base:clock",
@@ -1071,6 +1088,7 @@ mozc_cc_test(
         ":app_tone",
         ":continuation_data",
         ":continuation_decoder",
+        ":continuation_user",
         ":result",
         ":topic_memory",
         ":zero_query_decoder",
@@ -1084,7 +1102,30 @@ mozc_cc_test(
         "//protocol:config_cc_proto",
         "//request:conversion_request",
         "//testing:gunit_main",
+        "//testing:mozctest",
+        "//base:file_util",
+        "//base:system_util",
         "@com_google_absl//absl/strings",
         "@com_google_absl//absl/time",
+    ],
+)
+
+mozc_cc_test(
+    name = "continuation_bench_test",
+    srcs = ["continuation_bench_test.cc"],
+    deps = [
+        ":app_tone",
+        ":continuation_data",
+        ":continuation_decoder",
+        ":continuation_user",
+        ":result",
+        ":topic_memory",
+        "//composer",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+        "@com_google_absl//absl/strings",
     ],
 )

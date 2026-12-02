@@ -82,6 +82,9 @@ dist/
 /levelup_out/
 /run_with_you_levelup/
 continuation_personal.tsv
+continuation_learned.tsv
+continuation_suppress.tsv
+app_tone_user.tsv
 user_dictionary.txt
 conversations*.json
 typed*.json

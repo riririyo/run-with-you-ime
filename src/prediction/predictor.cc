@@ -47,6 +47,7 @@
 #include "converter/immutable_converter_interface.h"
 #include "engine/modules.h"
 #include "prediction/continuation_decoder.h"
+#include "prediction/continuation_user.h"
 #include "prediction/decoder_util.h"
 #include "prediction/dictionary_predictor.h"
 #include "prediction/predictor_interface.h"
@@ -180,7 +181,10 @@ bool Predictor::ClearUnusedHistory() {
 
 bool Predictor::ClearHistoryEntry(absl::string_view key,
                                   absl::string_view value) {
-  return user_history_predictor_->ClearHistoryEntry(key, value);
+  // Run with you: the same operation also removes a continuation candidate
+  // (it is added to continuation_suppress.tsv and never offered again).
+  const bool suppressed = ContinuationUser::SuppressIfShown(value);
+  return user_history_predictor_->ClearHistoryEntry(key, value) || suppressed;
 }
 
 bool Predictor::AddHistoryEntry(absl::string_view key,

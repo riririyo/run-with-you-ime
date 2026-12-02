@@ -22,6 +22,9 @@ text that Mozc itself received.
 | Display name "Run with you" (strings only) | `src/win32/tip/tip_resource.rc`, `src/win32/installer/installer_oss_64bit.wxs` |
 | Unit tests | `src/prediction/topic_memory_test.cc`, `src/prediction/continuation_decoder_test.cc` |
 | Level-up tool (your own AI chat history -> personal table) | `tools/run_with_you/levelup.py` |
+| Settings, "never show again", feedback learning, first category | `src/prediction/continuation_user.{h,cc}`, `src/protocol/config.proto` (`run_with_you_continuation`, `run_with_you_category`), `src/gui/config_dialog/config_dialog.{h,cc}`, `src/data/continuation/category_words.inc`, `src/prediction/predictor.cc` (delete-candidate hook) |
+| Show / reset what was learned | `tools/run_with_you/show_learned.py` |
+| Speed budget test | `src/prediction/continuation_bench_test.cc` |
 | CI | `.github/workflows/windows.yaml` (x64 build only), `.github/workflows/linux-prediction-test.yaml` (prediction tests), the old full workflow is kept in `.github/workflows-disabled/windows-full.yaml` |
 
 ### How the candidates are chosen
@@ -30,8 +33,9 @@ text that Mozc itself received.
    kanji / katakana / latin word is the anchor.
 2. Candidates = the anchor's topic words (weight 1) + words that follow it
    (weight 0.6) + topic words of the last 30 minutes (weight 0.3 x their
-   freshness). At most 4 are added; with no anchor, at most 2 and only when the
-   topic evidence is strong.
+   freshness). Only confident ones are shown (see "Quieter, and in your
+   hands" below): at most 3 are added, the most confident first; with no
+   anchor, at most 2 and only when the topic evidence is strong.
 3. A word that is already in the last 300 characters is never offered again, so
    tapping the top candidate again and again cannot loop (tested).
 4. While typing kana, candidates equal to a recent topic word or one of its
@@ -103,6 +107,109 @@ windows of other processes.
    password, number, telephone, e-mail address and URL fields (TSF
    InputScope). Fields marked private are not remembered either.
 
+### Quieter, and in your hands (third round)
+The research notes (`keyboard-psychology.md`) say: a list that is always there
+costs attention, people want to be able to say "not this", and the IME must not
+make everyone write the same way. What changed:
+
+1. **On / off.** Setting `run_with_you_continuation` (config dialog, Dictionary
+   tab, "Run with you（続きの予測）"; default on). Off means plain Mozkey: no
+   continuation candidates, nothing remembered, no typing boost, and on Windows
+   the zero-query suggestion is switched off as well. The setting is also the
+   "pause" (switch it off, switch it on later).
+2. **Only when confident.** A candidate after a known word needs a score of at
+   least 0.5 (a table score of 20; topic-only suggestions keep their 0.35 bar).
+   At most 3 candidates (was 4), and at most 1 tone ending (was 2). Words that
+   are too short are not offered alone: one character, two characters without
+   kanji (a reading of 2 or less, e.g. バス, あ), and particles (の, から,
+   について ...). Phrases such as "の音楽" are fine. Tone endings from the
+   curated table (です, だよ, w ...) are exempt.
+3. **Remove it.** The usual "delete candidate from history" operation
+   (Ctrl+Delete in the default keymaps) now also works on a continuation
+   candidate: the word is added to `continuation_suppress.tsv` and is never
+   offered again (one word per line; delete the line to get it back). It only
+   touches words that were really offered a moment ago. Per application: put
+   `off<TAB>notepad.exe` in `app_tone_user.tsv`; in that application nothing is
+   offered, remembered or boosted. Pause: the setting above.
+4. **Small implicit learning.** Right after a commit the offered words are
+   remembered for ten minutes. If one of them is committed it gets weight +2
+   (and counts as "a word you chose"). If they are not chosen, an "ignored in a
+   row" counter grows per (word you just typed, offered word); from the 3rd
+   time in a row the weight goes down by 1 each time, and at -2 or below the
+   word is not offered after that word any more (4 times in a row). Choosing
+   it once resets the counter. One weight unit is 0.1 score points, so
+   learning moves the order slowly; nothing is learned in incognito mode,
+   password / number / e-mail / URL fields, private fields, with history
+   learning off or in an application that is turned off. The result is in
+   `continuation_learned.tsv` in the user profile folder (human readable, see
+   its header). **Reset: delete the file** (the IME notices within a minute),
+   or use the button in the settings dialog, or
+   `python3 -I tools/run_with_you/show_learned.py --reset learned`.
+   **See what was learned:** `python3 -I tools/run_with_you/show_learned.py`
+   prints the chosen words, the lowered ones, the removed ones, the apps that
+   are off and the number of commits.
+5. **Your words before the common ones.** Words from your personal table
+   (`continuation_personal.tsv`) count x1.4, and words you have chosen as
+   continuations get +0.1, so a lower-scored word of yours can pass a more
+   common one.
+6. **First category (optional).** Setting `run_with_you_category`: none
+   (default) / student / work in general / engineer. Words of that field
+   (`src/data/continuation/category_words.inc`, about 15 words each, general
+   data) that are already candidates get up to +0.25 score points. The lift
+   fades linearly with the number of commits (the counter lives in
+   `continuation_learned.tsv`) and is 0 at 1000 commits.
+7. **Speed.** See "Speed" below.
+
+### What it reads, what it keeps
+- It reads only the sentence before the cursor (the application's surrounding
+  text when it offers it, otherwise the last committed word), a few words after
+  the cursor, the process name of the application, and the last 30 minutes of
+  topics. It does not read other windows or other applications.
+- The topics live in RAM only (half after 10 minutes, gone after 30). The
+  browser tab title only picks a tone and is never stored.
+- Nothing leaves the PC.
+- What is saved to disk: `continuation_learned.tsv` (counters for words the IME
+  itself offered, after known words of its tables, plus the number of commits),
+  `continuation_suppress.tsv` (words you removed), and the files you make
+  yourself (`app_tone_user.tsv`, `continuation_personal.tsv`). All are plain
+  text in the Mozc user profile folder. Delete a file to reset it.
+  The same text is in the settings dialog.
+- Viewing "the current topic list" is not built (the topic memory is in the
+  server process and there is no query message for it). Design note: add a
+  `Output` debug field or a `SEND_COMMAND` that returns `TopicMemory::Topics`
+  and show it in `show_learned.py`; keep it off by default because it would
+  expose the topics to any local process that can talk to the server.
+
+### Speed
+`src/prediction/continuation_bench_test.cc` runs the whole cycle (display,
+commit, typing boost) 3000 times with a heavy setup (300 personal rows per
+table, 2000 learned rows, 1000 suppressed words, 200 application rows, six
+topics, a 120-character context) and fails if the average is above 3 ms; the
+numbers are printed as `RWY_BENCH` lines (and copied to the annotations of the
+"Prediction tests (Linux)" run). Measured in CI, debug build (`-c dbg`, slower
+than the shipped build): BENCH_PLACEHOLDER
+
+### Idea: gray text inside the input field (inline completion), not built
+Research: showing the top candidate in gray inside the field and accepting it
+with one key shortens eye movement (about 1.21 -> 0.8 per word in a simulation;
+small study). Where it would go, and why it was not built blind:
+- TSF has no "ghost text" API. The usual way is a composition (`ITfComposition`)
+  whose range holds the predicted text with a gray display attribute
+  (`src/win32/tip/tip_display_attributes.cc`, text attribute from
+  `commands::Preedit::Segment` in `src/protocol/commands.proto`; edit session in
+  `tip_edit_session_impl.cc`). The server would return the top continuation
+  candidate as a preedit segment of a new kind, and Tab (keymap
+  `ZeroQuerySuggestion`) would commit it.
+- Hard parts: (1) a composition with only predicted text exists without any key
+  being typed, so applications that treat a composition as "uncommitted" (undo
+  history, autosave, Enter handling, IME-unaware controls) can misbehave;
+  (2) when the user types a normal character the ghost must disappear without
+  touching the text, in every application; (3) the Mozc session has no
+  "precomposition with preedit" state, so `Session` / `ImeContext` need a new
+  state or a flag on `DoNothing`; (4) it must be testable only on real Windows
+  with several applications, which this CI cannot do. Therefore it is only a
+  note here; if it is built, it must be behind a setting that is off by default.
+
 ### Personal level-up
 ```
 python3 -I tools/run_with_you/levelup.py conversations.json --out ~/run_with_you_levelup
@@ -138,6 +245,14 @@ personal data. `--user-dictionary` also writes a Mozc dictionary import file
    open the candidates: they follow the sentence, not only the last word.
 8. In an e-mail address or URL field (for example the address bar of a
    browser) no continuation candidates appear.
+9. Switch off: in the Run with you settings (Dictionary tab) untick "確定した
+   あとに、続きの言葉を先に出す" and apply: after a commit nothing is offered.
+10. Remove one candidate: after "小沢健二の" is committed, focus a candidate
+    with Down and press Ctrl+Delete: it is gone and does not come back
+    (`continuation_suppress.tsv` has it).
+11. One application off: `off<TAB>notepad.exe` in `app_tone_user.tsv`, wait a
+    minute: Notepad shows no continuation candidates, other applications do.
+12. Show what was learned: `python3 -I tools/run_with_you/show_learned.py`.
 
 ## Known problems
 - **The application features were not tried on a real Windows PC either.**

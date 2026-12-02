@@ -184,7 +184,10 @@ SessionHandler::SessionHandler(std::unique_ptr<EngineInterface> engine)
   // desktop Windows. To turn this off, remove the line below.
   {
     auto request = std::make_shared<commands::Request>();
-    request->set_zero_query_suggestion(true);
+    // The setting "run_with_you_continuation" (default on) switches it off
+    // again, so that the IME behaves like plain Mozkey.
+    request->set_zero_query_suggestion(
+        config::ConfigHandler::GetSharedConfig()->run_with_you_continuation());
     request_ = std::move(request);
   }
 #endif
@@ -257,6 +260,16 @@ void SessionHandler::UpdateSessions(
   if (is_config_updated) {
     engine_->ApplyConfig(*config_, *current_config);
     config_ = current_config;
+#ifdef _WIN32
+    // Run with you: follow the "continuation" setting (see the constructor).
+    if (!request &&
+        request_->zero_query_suggestion() !=
+            config_->run_with_you_continuation()) {
+      auto updated = std::make_shared<commands::Request>(*request_);
+      updated->set_zero_query_suggestion(config_->run_with_you_continuation());
+      request_ = std::move(updated);
+    }
+#endif
   }
 
   if (request) {

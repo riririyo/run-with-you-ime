@@ -113,6 +113,8 @@
 #include "absl/log/log.h"
 #include "absl/strings/string_view.h"
 #include "base/config_file_stream.h"
+#include "base/file_util.h"
+#include "base/system_util.h"
 #include "base/hash.h"
 #include "client/client.h"
 #include "composer/english_input_exceptions.h"
@@ -655,6 +657,89 @@ ConfigDialog::ConfigDialog()
   const int insert_index = dictionaryTabLayout->indexOf(userDictionaryGroup);
   dictionaryTabLayout->insertWidget(insert_index + 1, external_header);
   dictionaryTabLayout->insertWidget(insert_index + 2, external_controls);
+
+  // Run with you: the "next word" candidates.
+  auto* rwy_header = new QFrame(dictionaryTab);
+  auto* rwy_header_layout = new QHBoxLayout(rwy_header);
+  rwy_header_layout->setContentsMargins(9, 9, 9, 9);
+  rwy_header_layout->setSpacing(6);
+  rwy_header_layout->addWidget(
+      new QLabel(QStringLiteral("Run with you（続きの予測）"), rwy_header));
+  auto* rwy_separator = new QFrame(rwy_header);
+  rwy_separator->setFrameShape(QFrame::HLine);
+  rwy_separator->setFrameShadow(QFrame::Sunken);
+  rwy_header_layout->addWidget(rwy_separator, 1);
+  auto* rwy_controls = new QFrame(dictionaryTab);
+  auto* rwy_layout = new QVBoxLayout(rwy_controls);
+  rwy_layout->setContentsMargins(24, 9, 24, 9);
+  rwy_layout->setSpacing(8);
+  run_with_you_enabled_ = new QCheckBox(
+      QStringLiteral("確定したあとに、続きの言葉を先に出す（オフなら通常のMozkeyと同じ）"),
+      rwy_controls);
+  rwy_layout->addWidget(run_with_you_enabled_);
+  auto* category_row = new QHBoxLayout();
+  category_row->addWidget(
+      new QLabel(QStringLiteral("最初のカテゴリー（使うほど効き目が消えます）"),
+                 rwy_controls));
+  run_with_you_category_ = new QComboBox(rwy_controls);
+  run_with_you_category_->addItem(QStringLiteral("なし"), 0);
+  run_with_you_category_->addItem(QStringLiteral("学生"), 1);
+  run_with_you_category_->addItem(QStringLiteral("仕事一般"), 2);
+  run_with_you_category_->addItem(QStringLiteral("エンジニア"), 3);
+  category_row->addWidget(run_with_you_category_);
+  category_row->addStretch(1);
+  rwy_layout->addLayout(category_row);
+  auto* rwy_note = new QLabel(
+      QStringLiteral(
+          "読んでいるのは、直前の文とここ30分の話題だけです。話題は"
+          "メモリー上だけで、保存しません。ファイルに残るのは学習した内容"
+          "（continuation_learned.tsv）と、出さないと決めた言葉"
+          "（continuation_suppress.tsv）だけで、どちらも消せば初期化されます。"
+          "続きの候補は Ctrl+Delete（予測候補を履歴から削除）で個別に出さなく"
+          "できます。アプリごとのオフは app_tone_user.tsv に "
+          "「off<TAB>exe名」と書きます。"),
+      rwy_controls);
+  rwy_note->setWordWrap(true);
+  rwy_layout->addWidget(rwy_note);
+  auto* reset_row = new QHBoxLayout();
+  auto* reset_learned = new QPushButton(
+      QStringLiteral("学習内容をリセット…"), rwy_controls);
+  auto* reset_suppress = new QPushButton(
+      QStringLiteral("出さないと決めた言葉をリセット…"), rwy_controls);
+  reset_row->addWidget(reset_learned);
+  reset_row->addWidget(reset_suppress);
+  reset_row->addStretch(1);
+  rwy_layout->addLayout(reset_row);
+  dictionaryTabLayout->insertWidget(insert_index + 3, rwy_header);
+  dictionaryTabLayout->insertWidget(insert_index + 4, rwy_controls);
+  QObject::connect(run_with_you_enabled_, &QCheckBox::toggled, this,
+                   [this](bool) { EnableApplyButton(); });
+  QObject::connect(run_with_you_category_,
+                   QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+                   [this](int) { EnableApplyButton(); });
+  const auto reset_file = [this](const char* file_name, const QString& what) {
+    if (QMessageBox::Ok !=
+        QMessageBox::question(
+            this, windowTitle(),
+            QStringLiteral("%1を消して初期化しますか？（1分ほどで反映されます）")
+                .arg(what),
+            QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel)) {
+      return;
+    }
+    const std::string path = FileUtil::JoinPath(
+        SystemUtil::GetUserProfileDirectory(), file_name);
+    FileUtil::UnlinkIfExists(path).IgnoreError();
+  };
+  QObject::connect(reset_learned, &QPushButton::clicked, this,
+                   [reset_file]() {
+                     reset_file("continuation_learned.tsv",
+                                QStringLiteral("学習した内容"));
+                   });
+  QObject::connect(reset_suppress, &QPushButton::clicked, this,
+                   [reset_file]() {
+                     reset_file("continuation_suppress.tsv",
+                                QStringLiteral("出さないと決めた言葉"));
+                   });
   QObject::connect(manage_external, &QPushButton::clicked, this, [this]() {
     bool enabled = external_dictionary_enabled_->isChecked();
     auto sources = external_dictionary_sources_;
@@ -6276,6 +6361,12 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
   SET_CHECKBOX(zipcodeConversionCheckBox, use_zip_code_conversion);
   SET_CHECKBOX(spellingCorrectionCheckBox, use_spelling_correction);
   external_dictionary_enabled_->setChecked(config.enable_external_dictionary());
+  run_with_you_enabled_->setChecked(config.run_with_you_continuation());
+  {
+    const int index = run_with_you_category_->findData(
+        static_cast<int>(config.run_with_you_category()));
+    run_with_you_category_->setCurrentIndex(index >= 0 ? index : 0);
+  }
   external_dictionary_sources_ = config::GetExternalDictionarySources(config);
   external_dictionary_summary_->setText(
       QStringLiteral("登録済み：%1 ファイル").arg(
@@ -6705,6 +6796,9 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
   GET_CHECKBOX(spellingCorrectionCheckBox, use_spelling_correction);
   config->set_enable_external_dictionary(
       external_dictionary_enabled_->isChecked());
+  config->set_run_with_you_continuation(run_with_you_enabled_->isChecked());
+  config->set_run_with_you_category(
+      run_with_you_category_->currentData().toUInt());
   config::SetExternalDictionarySources(external_dictionary_sources_, config);
 
   // InformationListConfig

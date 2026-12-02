@@ -257,6 +257,14 @@ message Config {
   // and preedit restoration are unaffected.  The existing behavior is default.
   optional bool preserve_learning_on_commit_undo = 1064 [default = false];
 
+  // Run with you: the "next word" candidates (continuation prediction).
+  // When false the IME behaves like plain Mozkey: nothing is offered,
+  // remembered or boosted.
+  optional bool run_with_you_continuation = 1069 [default = true];
+  // Optional first category, a light preset that fades out after about 1000
+  // commits: 0 = none, 1 = student, 2 = work in general, 3 = engineer.
+  optional uint32 run_with_you_category = 1070 [default = 0];
+
   // The style of candidate selection shortcut.
   // Note that if the current Request has SpecialRomajiTable (== the keyevent
   // is from a virtual keyboard), shortcut is no-op.

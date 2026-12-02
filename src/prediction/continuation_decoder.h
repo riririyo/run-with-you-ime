@@ -63,19 +63,35 @@ struct ContinuationContext {
   Tone tone = Tone::kDefault;
   // Text after the cursor, when the application exposes it.
   std::string following_text;
+  // The optional first category (0 none, 1 student, 2 work, 3 engineer).
+  int category = 0;
+  // Candidates scoring below max(this, the built-in threshold) are not shown.
+  double min_score = 0.0;
+  // 0 = the built-in limit.
+  size_t max_results = 0;
 };
 
 class ContinuationDecoder {
  public:
-  // At most this many candidates are added to a zero-query suggestion.
-  static constexpr size_t kMaxResults = 4;
+  // At most this many candidates are added to a zero-query suggestion (the
+  // most confident first).
+  static constexpr size_t kMaxResults = 3;
+  // A candidate after a known word needs at least this score (a table score of
+  // 20 is 0.5; the best words of a row are 0.7 to 1.0).
+  static constexpr double kMinScore = 0.5;
+  // Words the user chose before / words from the user's own table count more
+  // than the common words of the general table.
+  static constexpr double kPersonalFactor = 1.4;
+  static constexpr double kChosenWordBonus = 0.1;
+  // The first-category lift (score points, at the very start).
+  static constexpr double kCategoryBonus = 0.25;
   // Without a word the user has just typed, only this many may be added.
   static constexpr size_t kMaxTopicOnlyResults = 2;
   // The largest cost reduction (in Mozc cost units) given to a kana-typing
   // candidate that matches the current topic.
   static constexpr int kMaxTopicCostBonus = 300;
   // At most this many tone words (endings / closing phrases) are added.
-  static constexpr size_t kMaxToneResults = 2;
+  static constexpr size_t kMaxToneResults = 1;
 
   // `memory` is not owned. The default is the process-wide memory.
   explicit ContinuationDecoder(TopicMemory* memory = &TopicMemory::Global());
@@ -85,9 +101,22 @@ class ContinuationDecoder {
 
   // The scored words for `history` (the text before the cursor). Best first.
   // `context` (application, tone, text after the cursor) is optional.
+  // `anchor_out`, when given, receives the known word the candidates follow
+  // (empty for topic-only suggestions).
   std::vector<std::pair<std::string, double>> Suggest(
       absl::string_view history, int64_t now_seconds,
-      const ContinuationContext& context = ContinuationContext()) const;
+      const ContinuationContext& context = ContinuationContext(),
+      std::string* anchor_out = nullptr) const;
+
+  // True when the user has the continuation candidates switched on (setting
+  // `run_with_you_continuation`, on by default). When it is off nothing is
+  // offered, recorded or boosted: the IME behaves like plain Mozkey.
+  static bool IsEnabled(const ConversionRequest& request);
+
+  // True for words that are too short to be offered alone: one character, or
+  // two characters without kanji (reading of 2 or less), and particles on
+  // their own. Phrases such as "の音楽" are fine.
+  static bool IsTooShort(absl::string_view word);
 
   // The application / tone / following text of a client context. The window
   // title is only used to choose the tone.

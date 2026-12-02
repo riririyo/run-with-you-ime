@@ -41,12 +41,15 @@
 #include "absl/time/time.h"
 #include "base/clock.h"
 #include "base/clock_mock.h"
+#include "base/file_util.h"
+#include "base/system_util.h"
 #include "composer/composer.h"
 #include "converter/attribute.h"
 #include "data_manager/testing/mock_data_manager.h"
 #include "engine/modules.h"
 #include "prediction/app_tone.h"
 #include "prediction/continuation_data.h"
+#include "prediction/continuation_user.h"
 #include "prediction/result.h"
 #include "prediction/topic_memory.h"
 #include "prediction/zero_query_decoder.h"
@@ -54,6 +57,7 @@
 #include "protocol/config.pb.h"
 #include "request/conversion_request.h"
 #include "testing/gmock.h"
+#include "testing/mozctest.h"
 #include "testing/gunit.h"
 
 namespace mozc::prediction {
@@ -90,19 +94,22 @@ Result Committed(const std::string& value) {
   return result;
 }
 
-class ContinuationDecoderTest : public ::testing::Test {
+class ContinuationDecoderTest : public ::mozc::testing::TestWithTempUserProfile {
  protected:
   void SetUp() override {
     clock_ = std::make_unique<ClockMock>(
         absl::FromUnixSeconds(1'800'000'000));
     Clock::SetClockForUnitTest(clock_.get());
     TopicMemory::Global().Clear();
+    ContinuationUser::ClearAll();
+    ContinuationUser::SetPersistenceEnabled(true);
   }
   void TearDown() override {
     Clock::SetClockForUnitTest(nullptr);
     ClearPersonalData();
     AppTone::ClearUserData();
     TopicMemory::Global().Clear();
+    ContinuationUser::ClearAll();
   }
   std::unique_ptr<ClockMock> clock_;
 };
@@ -607,6 +614,463 @@ TEST_F(ContinuationDecoderTest, PrivateInputIsNotRecorded) {
                                         .Build();
   ContinuationDecoder().RecordCommit(request, {Committed("サッカー")});
   EXPECT_EQ(TopicMemory::Global().size(), 0);
+}
+
+
+// ---- confidence, suppression, learning (second round) ----
+
+std::vector<std::pair<std::string, double>> All(
+    const ContinuationDecoder& decoder, const std::string& history,
+    ContinuationContext context = ContinuationContext()) {
+  context.max_results = 50;
+  return decoder.Suggest(history, 1'800'000'000, context);
+}
+
+size_t IndexOf(const std::vector<std::pair<std::string, double>>& v,
+               const std::string& word) {
+  for (size_t i = 0; i < v.size(); ++i) {
+    if (v[i].first == word) return i;
+  }
+  return v.size();
+}
+
+ConversionRequest RequestWith(const std::string& exe,
+                              const std::string& history_value,
+                              const config::Config& config,
+                              const composer::Composer& composer) {
+  commands::Context context;
+  if (!exe.empty()) context.set_application_exe_name(exe);
+  Result history;
+  history.key = history_value;
+  history.value = history_value;
+  return ConversionRequestBuilder()
+      .SetComposer(composer)
+      .SetContext(context)
+      .SetConfig(config)
+      .SetHistoryResult(history)
+      .Build();
+}
+
+TEST_F(ContinuationDecoderTest, LowConfidenceCandidatesAreNotShown) {
+  TopicMemory memory;
+  const ContinuationDecoder decoder(&memory);
+  const auto words = decoder.Suggest("小沢健二の", 1'800'000'000);
+  ASSERT_FALSE(words.empty());
+  for (const auto& [w, score] : words) {
+    EXPECT_GE(score, ContinuationDecoder::kMinScore) << w;
+  }
+  // Nothing is shown when the bar is above every score.
+  ContinuationContext strict;
+  strict.min_score = 5.0;
+  EXPECT_TRUE(decoder.Suggest("小沢健二の", 1'800'000'000, strict).empty());
+  // Weak words of the table (below the bar) are not in the long list either.
+  for (const auto& [w, score] : All(decoder, "小沢健二の")) {
+    EXPECT_GE(score, ContinuationDecoder::kMinScore) << w;
+  }
+}
+
+TEST_F(ContinuationDecoderTest, ShortWordsAreNotOfferedAlone) {
+  EXPECT_TRUE(ContinuationDecoder::IsTooShort("の"));
+  EXPECT_TRUE(ContinuationDecoder::IsTooShort("が"));
+  EXPECT_TRUE(ContinuationDecoder::IsTooShort("あ"));
+  EXPECT_TRUE(ContinuationDecoder::IsTooShort("バス"));
+  EXPECT_TRUE(ContinuationDecoder::IsTooShort("から"));
+  EXPECT_TRUE(ContinuationDecoder::IsTooShort("について"));
+  EXPECT_FALSE(ContinuationDecoder::IsTooShort("の音楽"));
+  EXPECT_FALSE(ContinuationDecoder::IsTooShort("出演"));
+  EXPECT_FALSE(ContinuationDecoder::IsTooShort("アルバム"));
+
+  TopicMemory memory;
+  const ContinuationDecoder decoder(&memory);
+  SetPersonalData(
+      "assoc\t小沢健二\tの\t99\n"
+      "assoc\t小沢健二\tあ\t99\n"
+      "assoc\t小沢健二\tバス\t99\n"
+      "assoc\t小沢健二\tについて\t99\n"
+      "assoc\t小沢健二\tの音楽\t99\n");
+  const auto words = All(decoder, "小沢健二の");
+  EXPECT_FALSE(Has(words, "の"));
+  EXPECT_FALSE(Has(words, "あ"));
+  EXPECT_FALSE(Has(words, "バス"));
+  EXPECT_FALSE(Has(words, "について"));
+  EXPECT_TRUE(Has(words, "の音楽"));
+}
+
+TEST_F(ContinuationDecoderTest, AtMostThreeCandidatesAndOneToneWord) {
+  EXPECT_EQ(ContinuationDecoder::kMaxResults, 3);
+  EXPECT_EQ(ContinuationDecoder::kMaxToneResults, 1);
+  TopicMemory memory;
+  const ContinuationDecoder decoder(&memory);
+  EXPECT_LE(decoder.Suggest("小沢健二の", 1'800'000'000).size(), 3);
+  ContinuationContext polite;
+  polite.tone = Tone::kPolite;
+  const auto words = decoder.Suggest("小沢健二の", 1'800'000'000, polite);
+  EXPECT_LE(words.size(), 3);
+  size_t tone_words = 0;
+  for (const auto& [w, s] : words) {
+    for (const auto& [t, ts] : AppTone::Words(Tone::kPolite, false)) {
+      if (w == t) ++tone_words;
+    }
+  }
+  EXPECT_LE(tone_words, 1);
+  // Most confident first.
+  for (size_t i = 1; i < words.size(); ++i) {
+    EXPECT_GE(words[i - 1].second, words[i].second);
+  }
+}
+
+TEST_F(ContinuationDecoderTest, SuppressedWordsAreNeverOffered) {
+  TopicMemory memory;
+  const ContinuationDecoder decoder(&memory);
+  const auto before = decoder.Suggest("小沢健二の", 1'800'000'000);
+  ASSERT_FALSE(before.empty());
+  const std::string top = before.front().first;
+  EXPECT_EQ(ContinuationUser::SetSuppressData("# my list\n" + top + "\n"), 1);
+  EXPECT_TRUE(ContinuationUser::IsSuppressed(top));
+  const auto after = All(decoder, "小沢健二の");
+  EXPECT_FALSE(Has(after, top));
+  EXPECT_FALSE(after.empty());  // the others are still there
+  // Also in other contexts, and as a topic word.
+  memory.Record("小沢健二", 1'800'000'000);
+  EXPECT_FALSE(Has(All(decoder, "きのうは"), top));
+}
+
+TEST_F(ContinuationDecoderTest, DeleteOperationSuppressesAShownCandidate) {
+  composer::Composer composer;
+  const ContinuationDecoder decoder;
+  const config::Config config;
+  const ConversionRequest request =
+      RequestWith("", "小沢健二の", config, composer);
+  std::vector<Result> shown = decoder.Decode(request);
+  ASSERT_FALSE(shown.empty());
+  const std::string top = shown.front().value;
+  // The candidate can be deleted like a history candidate.
+  EXPECT_TRUE(shown.front().attributes &
+              converter::Attribute::USER_SEGMENT_HISTORY_REWRITER);
+  // A word that was never offered is not touched.
+  EXPECT_FALSE(ContinuationUser::SuppressIfShown("一度も出していない語"));
+  EXPECT_EQ(ContinuationUser::SuppressSize(), 0);
+  EXPECT_TRUE(ContinuationUser::SuppressIfShown(top));
+  EXPECT_TRUE(ContinuationUser::IsSuppressed(top));
+  EXPECT_FALSE(HasValue(decoder.Decode(request), top));
+  // It was saved in the user profile, in a form a person can read.
+  const std::string path = FileUtil::JoinPath(
+      SystemUtil::GetUserProfileDirectory(), "continuation_suppress.tsv");
+  const auto saved = FileUtil::GetContents(path);
+  ASSERT_TRUE(saved.ok());
+  EXPECT_NE(saved->find(top), std::string::npos);
+  // After a restart (memory gone) it is read back.
+  ContinuationUser::ClearAll();
+  EXPECT_FALSE(ContinuationUser::IsSuppressed(top));
+  ContinuationUser::MaybeLoad();
+  EXPECT_TRUE(ContinuationUser::IsSuppressed(top));
+}
+
+TEST_F(ContinuationDecoderTest, ApplicationCanBeTurnedOff) {
+  EXPECT_EQ(AppTone::SetUserData("# off\noff\tNotepad.exe\napp\tslack.exe\tcasual\n"),
+            2);
+  EXPECT_TRUE(AppTone::IsOff("notepad.exe"));
+  EXPECT_TRUE(AppTone::IsOff("C:\\Windows\\System32\\NOTEPAD.EXE"));
+  EXPECT_FALSE(AppTone::IsOff("slack.exe"));
+  EXPECT_FALSE(AppTone::IsOff(""));
+  composer::Composer composer;
+  const ContinuationDecoder decoder;
+  const config::Config config;
+  EXPECT_TRUE(decoder
+                  .Decode(RequestWith("notepad.exe", "小沢健二の", config,
+                                      composer))
+                  .empty());
+  EXPECT_FALSE(decoder
+                   .Decode(RequestWith("wordpad.exe", "小沢健二の", config,
+                                       composer))
+                   .empty());
+  // Nothing is remembered there either, and no topic boost.
+  decoder.RecordCommit(RequestWith("notepad.exe", "", config, composer),
+                       {Committed("サッカー")});
+  EXPECT_EQ(TopicMemory::Global().size(), 0);
+  EXPECT_TRUE(decoder
+                  .TopicBoostWeights(
+                      RequestWith("notepad.exe", "", config, composer),
+                      1'800'000'000)
+                  .empty());
+  ContinuationContext in_notepad;
+  in_notepad.app = "notepad.exe";
+  EXPECT_TRUE(decoder.Suggest("小沢健二の", 1'800'000'000, in_notepad).empty());
+  // Removing the row turns it back on.
+  AppTone::ClearUserData();
+  EXPECT_FALSE(decoder
+                   .Decode(RequestWith("notepad.exe", "小沢健二の", config,
+                                       composer))
+                   .empty());
+}
+
+TEST_F(ContinuationDecoderTest, ChoosingACandidateRaisesItsWeight) {
+  composer::Composer composer;
+  const ContinuationDecoder decoder;
+  const config::Config config;
+  const ConversionRequest request =
+      RequestWith("", "小沢健二の", config, composer);
+  const std::vector<Result> shown = decoder.Decode(request);
+  ASSERT_GE(shown.size(), 2);
+  const std::string chosen = shown[1].value;
+  const std::string other = shown[0].value;
+  const double before = [&] {
+    for (const auto& [w, s] : All(decoder, "小沢健二の")) {
+      if (w == chosen) return s;
+    }
+    return 0.0;
+  }();
+  EXPECT_EQ(ContinuationUser::LearnedWeight("小沢健二", chosen), 0);
+  decoder.RecordCommit(request, {Committed(chosen)});
+  EXPECT_EQ(ContinuationUser::LearnedWeight("小沢健二", chosen),
+            ContinuationUser::kChosenGain);
+  EXPECT_TRUE(ContinuationUser::IsChosenWord(chosen));
+  // The other candidate was shown and not chosen: only counted once.
+  EXPECT_EQ(ContinuationUser::LearnedWeight("小沢健二", other), 0);
+  double after = 0.0;
+  for (const auto& [w, s] : All(decoder, "小沢健二の")) {
+    if (w == chosen) after = s;
+  }
+  EXPECT_GT(after, before);
+  // A later commit that does not follow a display changes nothing.
+  decoder.RecordCommit(request, {Committed("別の文")});
+  EXPECT_EQ(ContinuationUser::LearnedWeight("小沢健二", chosen),
+            ContinuationUser::kChosenGain);
+}
+
+TEST_F(ContinuationDecoderTest, CandidatesIgnoredAgainAndAgainGoAway) {
+  composer::Composer composer;
+  const ContinuationDecoder decoder;
+  const config::Config config;
+  const ConversionRequest request =
+      RequestWith("", "小沢健二の", config, composer);
+  const std::vector<Result> first = decoder.Decode(request);
+  ASSERT_EQ(first.size(), 3);
+  const std::string top = first[0].value;
+  for (int i = 1; i <= 2; ++i) {
+    ASSERT_TRUE(HasValue(decoder.Decode(request), top));
+    decoder.RecordCommit(request, {Committed("まったく別のこと")});
+    // Two ignored displays are not yet a verdict.
+    EXPECT_EQ(ContinuationUser::LearnedWeight("小沢健二", top), 0) << i;
+  }
+  // Third time in a row: the weight goes down, but it is still offered.
+  ASSERT_TRUE(HasValue(decoder.Decode(request), top));
+  decoder.RecordCommit(request, {Committed("まったく別のこと")});
+  EXPECT_EQ(ContinuationUser::LearnedWeight("小沢健二", top), -1);
+  // Fourth time: it is at the "hide" line and is not offered any more.
+  const std::vector<Result> fourth = decoder.Decode(request);
+  if (HasValue(fourth, top)) {
+    decoder.RecordCommit(request, {Committed("まったく別のこと")});
+  }
+  EXPECT_LE(ContinuationUser::LearnedWeight("小沢健二", top),
+            ContinuationUser::kHideWeight);
+  EXPECT_FALSE(HasValue(decoder.Decode(request), top));
+  // It is still offered after a different word (the context is separate).
+  EXPECT_FALSE(All(decoder, "東京の").empty());
+  EXPECT_EQ(ContinuationUser::LearnedWeight("東京", top), 0);
+}
+
+TEST_F(ContinuationDecoderTest, ChoosingInTheMiddleOfAStreakResetsIt) {
+  composer::Composer composer;
+  const ContinuationDecoder decoder;
+  const config::Config config;
+  const ConversionRequest request =
+      RequestWith("", "小沢健二の", config, composer);
+  const std::string top = decoder.Decode(request)[0].value;
+  for (int i = 0; i < 2; ++i) {
+    decoder.Decode(request);
+    decoder.RecordCommit(request, {Committed("まったく別のこと")});
+  }
+  decoder.Decode(request);
+  decoder.RecordCommit(request, {Committed(top)});
+  for (int i = 0; i < 2; ++i) {
+    decoder.Decode(request);
+    decoder.RecordCommit(request, {Committed("まったく別のこと")});
+  }
+  // 2 + 2 ignored displays with a choice in between: still positive.
+  EXPECT_EQ(ContinuationUser::LearnedWeight("小沢健二", top),
+            ContinuationUser::kChosenGain);
+}
+
+TEST_F(ContinuationDecoderTest, OwnWordsComeBeforeCommonWords) {
+  TopicMemory memory;
+  const ContinuationDecoder decoder(&memory);
+  const auto common = All(decoder, "小沢健二の");
+  ASSERT_TRUE(Has(common, "ツアー"));
+  EXPECT_FALSE(Has(common, "自作の語"));
+  // Table score 20 is lower than ツアー (23) ...
+  SetPersonalData("assoc\t小沢健二\t自作の語\t20\n");
+  EXPECT_TRUE(IsPersonalWord("自作の語"));
+  EXPECT_FALSE(IsPersonalWord("ツアー"));
+  const auto mixed = All(decoder, "小沢健二の");
+  ASSERT_TRUE(Has(mixed, "自作の語"));
+  ASSERT_TRUE(Has(mixed, "ツアー"));
+  // ... but it is the user's own word, so it ranks higher.
+  EXPECT_LT(IndexOf(mixed, "自作の語"), IndexOf(mixed, "ツアー"));
+}
+
+TEST_F(ContinuationDecoderTest, FirstCategoryFadesWithUse) {
+  TopicMemory memory;
+  const ContinuationDecoder decoder(&memory);
+  SetPersonalData(
+      "assoc\tテストアンカー\t授業\t30\n"
+      "assoc\tテストアンカー\t旅行\t30\n");
+  EXPECT_TRUE(InCategory(1, "授業"));
+  EXPECT_FALSE(InCategory(2, "授業"));
+  EXPECT_FALSE(InCategory(0, "授業"));
+  EXPECT_TRUE(InCategory(2, "会議"));
+  EXPECT_TRUE(InCategory(3, "バグ"));
+  const auto score_of = [&](int category, const std::string& word) {
+    ContinuationContext context;
+    context.category = category;
+    for (const auto& [w, s] : All(decoder, "テストアンカーの", context)) {
+      if (w == word) return s;
+    }
+    return -1.0;
+  };
+  const double base = score_of(0, "授業");
+  ASSERT_GT(base, 0.0);
+  // No category: no effect at any time.
+  ContinuationUser::SetCommitCount(0);
+  EXPECT_DOUBLE_EQ(score_of(0, "授業"), base);
+  // Student category, new user: a small lift for its words only.
+  const double fresh = score_of(1, "授業");
+  EXPECT_GT(fresh, base);
+  EXPECT_LE(fresh - base, ContinuationDecoder::kCategoryBonus + 1e-9);
+  EXPECT_DOUBLE_EQ(score_of(1, "旅行"), base);
+  // It fades with the number of commits and is gone at 1000.
+  ContinuationUser::SetCommitCount(500);
+  const double half = score_of(1, "授業");
+  EXPECT_GT(half, base);
+  EXPECT_LT(half, fresh);
+  EXPECT_NEAR(half - base, (fresh - base) / 2, 1e-9);
+  ContinuationUser::SetCommitCount(1000);
+  EXPECT_DOUBLE_EQ(score_of(1, "授業"), base);
+  ContinuationUser::SetCommitCount(5000);
+  EXPECT_DOUBLE_EQ(score_of(1, "授業"), base);
+  EXPECT_DOUBLE_EQ(ContinuationUser::CategoryFactor(), 0.0);
+}
+
+TEST_F(ContinuationDecoderTest, CategoryComesFromTheConfig) {
+  SetPersonalData(
+      "assoc\tテストアンカー\t試験\t30\n"
+      "assoc\tテストアンカー\t旅行\t30\n");
+  composer::Composer composer;
+  const ContinuationDecoder decoder;
+  config::Config student;
+  student.set_run_with_you_category(1);
+  const auto order = [&](const config::Config& config) {
+    const std::vector<Result> results = decoder.Decode(
+        RequestWith("", "テストアンカーの", config, composer));
+    std::vector<std::string> values;
+    for (const Result& r : results) values.push_back(r.value);
+    return values;
+  };
+  const auto with_student = order(student);
+  ASSERT_GE(with_student.size(), 2);
+  EXPECT_EQ(with_student[0], "試験");
+  // Without it the tie is broken by the word order (旅行 < 試験 in UTF-8).
+  const auto none = order(config::Config());
+  ASSERT_GE(none.size(), 2);
+  EXPECT_NE(none[0], "試験");
+}
+
+TEST_F(ContinuationDecoderTest, SwitchedOffGivesPlainBehavior) {
+  composer::Composer composer;
+  const ContinuationDecoder decoder;
+  const config::Config on;
+  config::Config off;
+  off.set_run_with_you_continuation(false);
+  EXPECT_TRUE(on.run_with_you_continuation());  // the default is on
+  EXPECT_FALSE(decoder.Decode(RequestWith("", "小沢健二の", on, composer))
+                   .empty());
+  const ConversionRequest off_request =
+      RequestWith("slack.exe", "小沢健二の", off, composer);
+  EXPECT_TRUE(decoder.Decode(off_request).empty());
+  // Nothing is recorded or boosted either.
+  decoder.RecordCommit(off_request, {Committed("サッカー")});
+  EXPECT_EQ(TopicMemory::Global().size(), 0);
+  TopicMemory::Global().Record("サッカー", ContinuationDecoder::NowSeconds());
+  EXPECT_TRUE(decoder.TopicBoostWeights(off_request, 1'800'000'000).empty());
+  EXPECT_FALSE(decoder
+                   .TopicBoostWeights(RequestWith("", "", on, composer),
+                                      ContinuationDecoder::NowSeconds())
+                   .empty());
+  EXPECT_EQ(ContinuationUser::CommitCount(), 0);
+}
+
+TEST_F(ContinuationDecoderTest, LearnedDataIsReadableAndSurvivesRestart) {
+  const size_t n = ContinuationUser::SetLearnedData(
+      "# comment\n"
+      "meta\tcommits\t42\n"
+      "learn\t小沢健二\tアルバム\t-3\t4\t0\n"
+      "learn\t\t旅行\t5\t0\t3\n"
+      "learn\tbroken\n");
+  EXPECT_EQ(n, 2);
+  EXPECT_EQ(ContinuationUser::CommitCount(), 42);
+  EXPECT_EQ(ContinuationUser::LearnedWeight("小沢健二", "アルバム"), -3);
+  EXPECT_TRUE(ContinuationUser::IsHidden("小沢健二", "アルバム"));
+  EXPECT_EQ(ContinuationUser::LearnedWeight("", "旅行"), 5);
+  EXPECT_TRUE(ContinuationUser::IsChosenWord("旅行"));
+  EXPECT_FALSE(ContinuationUser::IsChosenWord("アルバム"));
+  const std::string saved = ContinuationUser::LearnedData();
+  EXPECT_NE(saved.find("learn\t小沢健二\tアルバム\t-3\t4\t0"),
+            std::string::npos);
+  EXPECT_NE(saved.find("meta\tcommits\t42"), std::string::npos);
+  ContinuationUser::ClearAll();
+  EXPECT_EQ(ContinuationUser::SetLearnedData(saved), 2);
+  EXPECT_EQ(ContinuationUser::LearnedWeight("小沢健二", "アルバム"), -3);
+}
+
+TEST_F(ContinuationDecoderTest, LearningIsSavedAndDeletingTheFileResetsIt) {
+  composer::Composer composer;
+  const ContinuationDecoder decoder;
+  const config::Config config;
+  const ConversionRequest request =
+      RequestWith("", "小沢健二の", config, composer);
+  const std::string chosen = decoder.Decode(request)[0].value;
+  decoder.RecordCommit(request, {Committed(chosen)});
+  ContinuationUser::FlushIfDue(ContinuationDecoder::NowSeconds(), true);
+  const std::string path = FileUtil::JoinPath(
+      SystemUtil::GetUserProfileDirectory(), "continuation_learned.tsv");
+  const auto saved = FileUtil::GetContents(path);
+  ASSERT_TRUE(saved.ok());
+  EXPECT_NE(saved->find("learn\t小沢健二\t" + chosen + "\t2\t0\t1"),
+            std::string::npos);
+  // A new process reads it back.
+  ContinuationUser::ClearAll();
+  ContinuationUser::MaybeLoad();
+  EXPECT_EQ(ContinuationUser::LearnedWeight("小沢健二", chosen), 2);
+  EXPECT_EQ(ContinuationUser::CommitCount(), 1);
+  // Deleting the file is the reset.
+  ASSERT_TRUE(FileUtil::Unlink(path).ok());
+  clock_->Advance(absl::Minutes(2));
+  ContinuationUser::MaybeLoad();
+  EXPECT_EQ(ContinuationUser::LearnedWeight("小沢健二", chosen), 0);
+  EXPECT_EQ(ContinuationUser::CommitCount(), 0);
+  EXPECT_FALSE(ContinuationUser::IsChosenWord(chosen));
+}
+
+TEST_F(ContinuationDecoderTest, NothingIsLearnedInIncognitoOrPrivateFields) {
+  composer::Composer composer;
+  const ContinuationDecoder decoder;
+  const config::Config config;
+  const ConversionRequest request =
+      RequestWith("", "小沢健二の", config, composer);
+  const std::string top = decoder.Decode(request)[0].value;
+  {
+    ConversionRequest::Options options;
+    options.incognito_mode = true;
+    const ConversionRequest incognito =
+        ConversionRequestBuilder().SetOptions(options).Build();
+    decoder.RecordCommit(incognito, {Committed(top)});
+  }
+  EXPECT_EQ(ContinuationUser::LearnedWeight("小沢健二", top), 0);
+  EXPECT_EQ(ContinuationUser::CommitCount(), 0);
+  // The pending display was dropped: a later commit does not count either.
+  decoder.RecordCommit(request, {Committed("別の文")});
+  EXPECT_EQ(ContinuationUser::LearnedWeight("小沢健二", top), 0);
+  EXPECT_EQ(ContinuationUser::CommitCount(), 1);
 }
 
 }  // namespace

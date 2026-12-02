@@ -37,6 +37,7 @@
 #include <iterator>
 #include <map>
 #include <mutex>  // NOLINT
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -115,6 +116,7 @@ struct UserData {
   std::map<std::string, Tone> apps;
   std::vector<std::pair<std::string, Tone>> titles;
   std::vector<std::pair<Tone, std::pair<std::string, int>>> words;
+  std::set<std::string> off;
   size_t size = 0;
 };
 
@@ -262,6 +264,7 @@ size_t AppTone::SetUserData(absl::string_view tsv) {
   std::map<std::string, Tone> apps;
   std::vector<std::pair<std::string, Tone>> titles;
   std::vector<std::pair<Tone, std::pair<std::string, int>>> words;
+  std::set<std::string> off;
   size_t count = 0;
   while (!tsv.empty()) {
     const size_t eol = tsv.find('\n');
@@ -281,6 +284,11 @@ size_t AppTone::SetUserData(absl::string_view tsv) {
       if (keyword.empty() || !ParseTone(f[2], &tone)) continue;
       titles.emplace_back(keyword, tone);
       ++count;
+    } else if (f.size() == 2 && f[0] == "off") {
+      const std::string exe = NormalizeExeName(f[1]);
+      if (exe.empty()) continue;
+      off.insert(exe);
+      ++count;
     } else if (f.size() == 4 && f[0] == "word") {
       const std::string word(Trim(f[2]));
       const int score = std::atoi(std::string(f[3]).c_str());
@@ -297,8 +305,18 @@ size_t AppTone::SetUserData(absl::string_view tsv) {
   user.apps = std::move(apps);
   user.titles = std::move(titles);
   user.words = std::move(words);
+  user.off = std::move(off);
   user.size = count;
   return count;
+}
+
+// static
+bool AppTone::IsOff(absl::string_view exe_name) {
+  const std::string exe = NormalizeExeName(exe_name);
+  if (exe.empty()) return false;
+  UserData& user = User();
+  std::lock_guard<std::mutex> lock(user.mutex);
+  return user.off.find(exe) != user.off.end();
 }
 
 // static

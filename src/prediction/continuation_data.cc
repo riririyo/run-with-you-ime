@@ -36,6 +36,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <set>
 #include <mutex>  // NOLINT
 #include <string>
 #include <utility>
@@ -59,6 +60,16 @@ constexpr Entry kAssoc[] = {
 
 constexpr Entry kFlow[] = {
 #include "data/continuation/continuation_flow.inc"
+};
+
+// {category number, word}: 1 student, 2 work, 3 engineer.
+struct CategoryRow {
+  int category;
+  const char* word;
+};
+
+constexpr CategoryRow kCategoryWords[] = {
+#include "data/continuation/category_words.inc"
 };
 
 template <size_t N>
@@ -95,6 +106,7 @@ struct PersonalData {
   std::mutex mutex;
   std::map<std::string, ContinuationRow, std::less<>> assoc;
   std::map<std::string, ContinuationRow, std::less<>> flow;
+  std::set<std::string, std::less<>> words;
   size_t size = 0;
 };
 
@@ -146,6 +158,7 @@ ContinuationRow LookupFlow(absl::string_view key) {
 
 size_t SetPersonalData(absl::string_view tsv) {
   std::map<std::string, ContinuationRow, std::less<>> assoc, flow;
+  std::set<std::string, std::less<>> words;
   size_t count = 0;
   while (!tsv.empty()) {
     const size_t eol = tsv.find('\n');
@@ -167,14 +180,30 @@ size_t SetPersonalData(absl::string_view tsv) {
     auto& table = f[0] == "assoc" ? assoc : flow;
     table[std::string(f[1])].emplace_back(std::string(f[2]),
                                           std::min(score, 99));
+    words.insert(std::string(f[2]));
     ++count;
   }
   PersonalData& data = Personal();
   std::lock_guard<std::mutex> lock(data.mutex);
+  data.words = std::move(words);
   data.assoc = std::move(assoc);
   data.flow = std::move(flow);
   data.size = count;
   return count;
+}
+
+bool IsPersonalWord(absl::string_view word) {
+  PersonalData& data = Personal();
+  std::lock_guard<std::mutex> lock(data.mutex);
+  return !data.words.empty() && data.words.find(word) != data.words.end();
+}
+
+bool InCategory(int category, absl::string_view word) {
+  if (category <= 0) return false;
+  for (const CategoryRow& row : kCategoryWords) {
+    if (row.category == category && word == row.word) return true;
+  }
+  return false;
 }
 
 void ClearPersonalData() { SetPersonalData(""); }

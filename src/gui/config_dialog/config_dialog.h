@@ -37,6 +37,7 @@
 #include <QTimer>
 
 class QCheckBox;
+class QComboBox;
 class QLabel;
 #include <map>
 #include <memory>
@@ -127,6 +128,9 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   // The settings-only controls are added to the existing Dictionary tab.
   QCheckBox* external_dictionary_enabled_ = nullptr;
   QLabel* external_dictionary_summary_ = nullptr;
+  // Run with you: continuation candidates on/off and the first category.
+  QCheckBox* run_with_you_enabled_ = nullptr;
+  QComboBox* run_with_you_category_ = nullptr;
   std::vector<config::Config::ExternalDictionarySourceOptions>
       external_dictionary_sources_;
   std::unique_ptr<client::ClientInterface> client_;
