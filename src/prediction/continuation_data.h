@@ -53,6 +53,14 @@ using ContinuationRow = std::vector<std::pair<std::string, int>>;
 ContinuationRow LookupAssoc(absl::string_view key);
 ContinuationRow LookupFlow(absl::string_view key);
 
+// Personal rows made on the user's own PC by tools/run_with_you/levelup.py.
+// One line per row: kind <TAB> key <TAB> word <TAB> score, where kind is
+// "assoc" or "flow". The personal rows are added to the built-in ones.
+// Replaces the previously loaded personal rows. Returns the number of rows.
+size_t SetPersonalData(absl::string_view tsv);
+void ClearPersonalData();
+size_t PersonalSize();
+
 // Number of entries; for tests.
 size_t AssocSize();
 size_t FlowSize();

@@ -33,9 +33,13 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdlib>
+#include <functional>
 #include <iterator>
+#include <map>
+#include <mutex>  // NOLINT
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "absl/strings/string_view.h"
 
@@ -85,14 +89,100 @@ ContinuationRow Lookup(const Entry (&table)[N], absl::string_view key) {
   return row;
 }
 
+constexpr size_t kMaxRowSize = 16;
+
+struct PersonalData {
+  std::mutex mutex;
+  std::map<std::string, ContinuationRow, std::less<>> assoc;
+  std::map<std::string, ContinuationRow, std::less<>> flow;
+  size_t size = 0;
+};
+
+PersonalData& Personal() {
+  static PersonalData* data = new PersonalData();
+  return *data;
+}
+
+ContinuationRow Merge(ContinuationRow base, const ContinuationRow& extra) {
+  for (const auto& [word, score] : extra) {
+    bool found = false;
+    for (auto& entry : base) {
+      if (entry.first == word) {
+        entry.second = std::min(99, entry.second + score);
+        found = true;
+        break;
+      }
+    }
+    if (!found) base.emplace_back(word, std::min(99, score));
+  }
+  std::stable_sort(base.begin(), base.end(), [](const auto& a, const auto& b) {
+    return a.second > b.second;
+  });
+  if (base.size() > kMaxRowSize) base.resize(kMaxRowSize);
+  return base;
+}
+
+ContinuationRow WithPersonal(
+    ContinuationRow base,
+    const std::map<std::string, ContinuationRow, std::less<>>& personal,
+    PersonalData& data, absl::string_view key) {
+  std::lock_guard<std::mutex> lock(data.mutex);
+  const auto it = personal.find(key);
+  if (it == personal.end()) return base;
+  return Merge(std::move(base), it->second);
+}
+
 }  // namespace
 
 ContinuationRow LookupAssoc(absl::string_view key) {
-  return Lookup(kAssoc, key);
+  PersonalData& data = Personal();
+  return WithPersonal(Lookup(kAssoc, key), data.assoc, data, key);
 }
 
 ContinuationRow LookupFlow(absl::string_view key) {
-  return Lookup(kFlow, key);
+  PersonalData& data = Personal();
+  return WithPersonal(Lookup(kFlow, key), data.flow, data, key);
+}
+
+size_t SetPersonalData(absl::string_view tsv) {
+  std::map<std::string, ContinuationRow, std::less<>> assoc, flow;
+  size_t count = 0;
+  while (!tsv.empty()) {
+    const size_t eol = tsv.find('\n');
+    absl::string_view line = tsv.substr(0, eol);
+    tsv.remove_prefix(eol == absl::string_view::npos ? tsv.size() : eol + 1);
+    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+    if (line.empty() || line.front() == '#') continue;
+    std::vector<absl::string_view> f;
+    while (true) {
+      const size_t tab = line.find('\t');
+      f.push_back(line.substr(0, tab));
+      if (tab == absl::string_view::npos) break;
+      line.remove_prefix(tab + 1);
+    }
+    if (f.size() != 4 || f[1].empty() || f[2].empty()) continue;
+    const int score = std::atoi(std::string(f[3]).c_str());
+    if (score <= 0) continue;
+    if (f[0] != "assoc" && f[0] != "flow") continue;
+    auto& table = f[0] == "assoc" ? assoc : flow;
+    table[std::string(f[1])].emplace_back(std::string(f[2]),
+                                          std::min(score, 99));
+    ++count;
+  }
+  PersonalData& data = Personal();
+  std::lock_guard<std::mutex> lock(data.mutex);
+  data.assoc = std::move(assoc);
+  data.flow = std::move(flow);
+  data.size = count;
+  return count;
+}
+
+void ClearPersonalData() { SetPersonalData(""); }
+
+size_t PersonalSize() {
+  PersonalData& data = Personal();
+  std::lock_guard<std::mutex> lock(data.mutex);
+  return data.size;
 }
 
 size_t AssocSize() { return std::size(kAssoc); }

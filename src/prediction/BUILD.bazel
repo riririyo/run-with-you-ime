@@ -1029,6 +1029,8 @@ mozc_cc_library(
         ":result",
         ":topic_memory",
         "//base:clock",
+        "//base:file_util",
+        "//base:system_util",
         "//base:util",
         "//composer",
         "//converter:attribute",

@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>  // NOLINT
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -43,6 +44,8 @@
 #include "absl/time/time.h"
 #include "absl/types/span.h"
 #include "base/clock.h"
+#include "base/file_util.h"
+#include "base/system_util.h"
 #include "base/util.h"
 #include "converter/attribute.h"
 #include "dictionary/dictionary_token.h"
@@ -109,6 +112,36 @@ std::string FindAnchor(absl::string_view text) {
 
 ContinuationDecoder::ContinuationDecoder(TopicMemory* memory)
     : memory_(memory) {}
+
+// static
+void ContinuationDecoder::MaybeLoadPersonalData() {
+  static std::mutex* mutex = new std::mutex();
+  static int64_t last_check = 0;
+  static uint64_t last_stamp = 0;
+  static bool loaded = false;
+
+  const int64_t now = NowSeconds();
+  std::lock_guard<std::mutex> lock(*mutex);
+  if (last_check != 0 && now - last_check < 60) return;
+  last_check = now;
+
+  const std::string path = FileUtil::JoinPath(
+      SystemUtil::GetUserProfileDirectory(), "continuation_personal.tsv");
+  const auto stamp = FileUtil::GetModificationTime(path);
+  if (!stamp.ok()) {
+    if (loaded) {
+      ClearPersonalData();
+      loaded = false;
+    }
+    return;
+  }
+  if (loaded && *stamp == last_stamp) return;
+  const auto contents = FileUtil::GetContents(path);
+  if (!contents.ok()) return;
+  SetPersonalData(*contents);
+  last_stamp = *stamp;
+  loaded = true;
+}
 
 // static
 int64_t ContinuationDecoder::NowSeconds() {
@@ -191,6 +224,7 @@ std::vector<Result> ContinuationDecoder::Decode(
   absl::string_view history = request.converter_history_value(-1);
   if (history.empty()) history = request.context().preceding_text();
   if (history.empty()) return {};
+  MaybeLoadPersonalData();
 
   std::vector<Result> results;
   int wcost = kBaseWcost;
@@ -234,6 +268,8 @@ void ContinuationDecoder::RecordCommit(
 std::unordered_map<std::string, double> ContinuationDecoder::TopicBoostWeights(
     int64_t now_seconds) const {
   std::unordered_map<std::string, double> boost;
+  if (memory_->size() == 0) return boost;
+  MaybeLoadPersonalData();
   for (const auto& [topic, weight] :
        memory_->Topics(now_seconds, kBoostTopicLimit)) {
     double& self = boost[topic];

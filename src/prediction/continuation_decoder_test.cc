@@ -99,6 +99,7 @@ class ContinuationDecoderTest : public ::testing::Test {
   }
   void TearDown() override {
     Clock::SetClockForUnitTest(nullptr);
+    ClearPersonalData();
     TopicMemory::Global().Clear();
   }
   std::unique_ptr<ClockMock> clock_;
@@ -112,6 +113,29 @@ TEST_F(ContinuationDecoderTest, DataIsLoaded) {
   EXPECT_EQ(row[0].first, "アルバム");
   EXPECT_TRUE(LookupAssoc("存在しない語の例ですよ").empty());
   EXPECT_TRUE(LookupAssoc("").empty());
+}
+
+TEST_F(ContinuationDecoderTest, PersonalRowsAreAddedToTheBuiltInOnes) {
+  TopicMemory memory;
+  const ContinuationDecoder decoder(&memory);
+  EXPECT_EQ(PersonalSize(), 0);
+  const size_t n = SetPersonalData(
+      "# comment\n"
+      "assoc\t小沢健二\t弾き語り\t99\n"
+      "flow\tツアーグッズ\t先行販売\t60\n"
+      "bogus\tx\ty\t1\n"
+      "assoc\tonly three\tfields\n");
+  EXPECT_EQ(n, 2);
+  EXPECT_EQ(PersonalSize(), 2);
+  const ContinuationRow row = LookupAssoc("小沢健二");
+  ASSERT_FALSE(row.empty());
+  EXPECT_EQ(row[0].first, "弾き語り");
+  EXPECT_EQ(row[1].first, "アルバム");  // the built-in rows stay
+  const auto words = decoder.Suggest("ツアーグッズの", 1'800'000'000);
+  EXPECT_TRUE(Has(words, "先行販売"));
+  ClearPersonalData();
+  EXPECT_EQ(PersonalSize(), 0);
+  EXPECT_EQ(LookupAssoc("小沢健二")[0].first, "アルバム");
 }
 
 TEST_F(ContinuationDecoderTest, StripTrailingParticles) {

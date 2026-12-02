@@ -83,6 +83,11 @@ class ContinuationDecoder {
   std::unordered_map<std::string, double> TopicBoostWeights(
       int64_t now_seconds) const;
 
+  // Loads <user profile dir>/continuation_personal.tsv (made by
+  // tools/run_with_you/levelup.py on this PC) when it exists or has changed.
+  // Checked at most once a minute. Nothing is ever written.
+  static void MaybeLoadPersonalData();
+
   // Current unix time from mozc::Clock.
   static int64_t NowSeconds();
 

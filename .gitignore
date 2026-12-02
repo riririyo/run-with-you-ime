@@ -77,3 +77,12 @@ MODULE.bazel.lock
 /src/android/tests/libs/
 
 dist/
+
+# Run with you: never commit personal data
+/levelup_out/
+/run_with_you_levelup/
+continuation_personal.tsv
+user_dictionary.txt
+conversations*.json
+typed*.json
+personal_*.json
