@@ -1,0 +1,1205 @@
+# Copyright 2010-2021, Google Inc.
+# All rights reserved.
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions are
+# met:
+#
+#     * Redistributions of source code must retain the above copyright
+# notice, this list of conditions and the following disclaimer.
+#     * Redistributions in binary form must reproduce the above
+# copyright notice, this list of conditions and the following disclaimer
+# in the documentation and/or other materials provided with the
+# distribution.
+#     * Neither the name of Google Inc. nor the names of its
+# contributors may be used to endorse or promote products derived from
+# this software without specific prior written permission.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+# "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+# LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+# A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+# OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+# SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+# LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+# DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+# THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+# (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+# OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+# Visibility:  please choose a more appropriate default for the package,
+# and update any rules that should be different.
+
+load(
+    "//:build_defs.bzl",
+    "mozc_cc_binary",
+    "mozc_cc_library",
+    "mozc_cc_test",
+    "mozc_py_binary",
+    "mozc_select",
+    "mozc_select_enable_session_watchdog",
+    "mozc_select_enable_supplemental_model",
+)
+load("//bazel:run_build_tool.bzl", "mozc_run_build_tool")
+
+package(default_visibility = ["//visibility:private"])
+
+mozc_cc_library(
+    name = "zenz_feedback_store",
+    srcs = ["zenz_feedback_store.cc"],
+    hdrs = ["zenz_feedback_store.h"],
+    visibility = [
+        "//gui/config_dialog:__pkg__",
+        "//rewriter:__pkg__",
+        "//session:__pkg__",
+    ],
+    deps = [
+        "//base:file_stream",
+        "//base:file_util",
+        "//base:system_util",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_test(
+    name = "zenz_feedback_store_test",
+    size = "small",
+    srcs = ["zenz_feedback_store_test.cc"],
+    deps = [
+        ":zenz_feedback_store",
+        "//base:file_util",
+        "//base:system_util",
+        "//base/file:temp_dir",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+    ],
+)
+
+mozc_cc_library(
+    name = "zenz_output_validator",
+    srcs = ["zenz_output_validator.cc"],
+    hdrs = ["zenz_output_validator.h"],
+    visibility = [
+        "//rewriter:__pkg__",
+    ],
+    deps = [
+        "//base:util",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_library(
+    name = "zenz_segment_projection",
+    srcs = ["zenz_segment_projection.cc"],
+    hdrs = ["zenz_segment_projection.h"],
+    deps = [
+        "//base:util",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_library(
+    name = "zenz_orthography_policy",
+    srcs = ["zenz_orthography_policy.cc"],
+    hdrs = ["zenz_orthography_policy.h"],
+    visibility = [
+        "//rewriter:__pkg__",
+    ],
+    deps = [
+        "//base:util",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_library(
+    name = "zenz_adoption_policy",
+    srcs = ["zenz_adoption_policy.cc"],
+    hdrs = ["zenz_adoption_policy.h"],
+    deps = [
+        ":zenz_orthography_policy",
+        ":zenz_output_validator",
+        ":zenz_segment_projection",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_library(
+    name = "zenz_context_script_analyzer",
+    srcs = ["zenz_context_script_analyzer.cc"],
+    hdrs = ["zenz_context_script_analyzer.h"],
+    deps = [
+        "//base:util",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_library(
+    name = "zenz_text_privacy_analyzer",
+    srcs = ["zenz_text_privacy_analyzer.cc"],
+    hdrs = ["zenz_text_privacy_analyzer.h"],
+    deps = [
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_library(
+    name = "zenz_context_sanitizer",
+    srcs = ["zenz_context_sanitizer.cc"],
+    hdrs = ["zenz_context_sanitizer.h"],
+    deps = [
+        ":zenz_context_script_analyzer",
+        ":zenz_text_privacy_analyzer",
+        "//base:util",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_library(
+    name = "zenz_client_context",
+    srcs = ["zenz_client_context.cc"],
+    hdrs = ["zenz_client_context.h"],
+    deps = [
+        "//protocol:commands_cc_proto",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_library(
+    name = "zenz_context_assembler",
+    srcs = ["zenz_context_assembler.cc"],
+    hdrs = ["zenz_context_assembler.h"],
+    deps = [
+        ":zenz_context_sanitizer",
+        ":zenz_context_selector",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_library(
+    name = "zenz_context_selector",
+    srcs = ["zenz_context_selector.cc"],
+    hdrs = ["zenz_context_selector.h"],
+    deps = [
+        "//base:util",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_library(
+    name = "zenz_prompt_builder",
+    srcs = ["zenz_prompt_builder.cc"],
+    hdrs = ["zenz_prompt_builder.h"],
+    deps = [
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_library(
+    name = "session",
+    srcs = [
+        "session.cc",
+        "zenz_client_factory.cc",
+        "zenz_live_corrector.cc",
+        "zenz_named_pipe_client.cc",
+        "zenz_unix_socket_client.cc",
+    ],
+    hdrs = [
+        "session.h",
+        "zenz_client_factory.h",
+        "zenz_live_corrector.h",
+        "zenz_named_pipe_client.h",
+        "zenz_unix_socket_client.h",
+    ],
+    visibility = [
+        "//evaluation/candidates_diff_checker:__pkg__",
+    ],
+    deps = [
+        ":ime_context",
+        ":key_event_transformer",
+        ":keymap",
+        ":vertical_writing_key_transform",
+        ":zenz_adoption_policy",
+        ":zenz_client_context",
+        ":zenz_context_assembler",
+        ":zenz_context_sanitizer",
+        ":zenz_feedback_store",
+        ":zenz_output_validator",
+        ":zenz_prompt_builder",
+        ":zenz_segment_projection",
+        ":zenz_text_privacy_analyzer",
+        "//base:clock",
+        "//base:util",
+        "//composer",
+        "//composer:english_input_exceptions",
+        "//composer:key_event_util",
+        "//composer:table",
+        "//converter:converter_interface",
+        "//engine:engine_converter_interface",
+        "//engine:engine_interface",
+        "//engine:pinned_candidate_store",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//transliteration",
+        "//zenz:unix_socket_path",
+        "//zenz:wire_protocol",
+        "@com_google_absl//absl/log",
+        "@com_google_absl//absl/log:check",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/time",
+    ] + mozc_select(
+        linux = [
+            ":zenz_linux_scorer_launch_manager",
+            "//base:file_util",
+            "//base:system_util",
+        ],
+        macos = [
+            "//base:file_util",
+            "//base:process",
+            "//base:system_util",
+        ],
+    ),
+)
+
+mozc_cc_test(
+    name = "zenz_client_factory_test",
+    size = "small",
+    srcs = ["zenz_client_factory_test.cc"],
+    deps = [
+        ":session",
+        "//testing:gunit_main",
+        "//zenz:unix_socket_path",
+    ] + mozc_select(
+        macos = [
+            "//base:process",
+        ],
+    ),
+)
+
+# Worker-only lifetime tests; never start llama-server or the installed IME.
+mozc_cc_test(
+    name = "zenz_live_corrector_test",
+    size = "small",
+    srcs = ["zenz_live_corrector_test.cc"],
+    deps = [
+        ":session",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_test(
+    name = "zenz_unix_socket_client_test",
+    size = "small",
+    srcs = ["zenz_unix_socket_client_test.cc"],
+    deps = [
+        ":session",
+        "//testing:gunit_main",
+        "//zenz:wire_protocol",
+        "@com_google_absl//absl/time",
+    ],
+)
+
+mozc_cc_binary(
+    name = "zenz_named_pipe_fake_server_test_helper",
+    srcs = ["zenz_named_pipe_fake_server_test_helper.cc"],
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+# Exercises the real POSIX scorer socket server against the real session
+# transport without launching a model, guard, or installed IME.
+mozc_cc_test(
+    name = "zenz_posix_server_client_integration_test",
+    size = "small",
+    srcs = ["zenz_posix_server_client_integration_test.cc"],
+    target_compatible_with = select({
+        "@platforms//os:linux": [],
+        "@platforms//os:macos": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":session",
+        "//testing:gunit_main",
+        "//zenz:unix_socket_path",
+        "//zenz:wire_protocol",
+        "//zenz_scorer:posix_server",
+        "@com_google_absl//absl/time",
+    ],
+)
+
+mozc_cc_test(
+    name = "zenz_named_pipe_client_test",
+    size = "small",
+    srcs = ["zenz_named_pipe_client_test.cc"],
+    data = select({
+        "@platforms//os:windows": [":zenz_named_pipe_fake_server_test_helper"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        ":session",
+        "//testing:gunit_main",
+        "//zenz:wire_protocol",
+    ],
+)
+
+mozc_cc_test(
+    name = "zenz_segment_projection_test",
+    size = "small",
+    srcs = ["zenz_segment_projection_test.cc"],
+    deps = [
+        ":zenz_segment_projection",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_test(
+    name = "zenz_orthography_policy_test",
+    size = "small",
+    srcs = ["zenz_orthography_policy_test.cc"],
+    deps = [
+        ":zenz_orthography_policy",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_test(
+    name = "zenz_adoption_policy_test",
+    size = "small",
+    srcs = ["zenz_adoption_policy_test.cc"],
+    deps = [
+        ":zenz_adoption_policy",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_test(
+    name = "zenz_context_script_analyzer_test",
+    size = "small",
+    srcs = ["zenz_context_script_analyzer_test.cc"],
+    deps = [
+        ":zenz_context_script_analyzer",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_test(
+    name = "zenz_text_privacy_analyzer_test",
+    size = "small",
+    srcs = ["zenz_text_privacy_analyzer_test.cc"],
+    deps = [
+        ":zenz_text_privacy_analyzer",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_test(
+    name = "zenz_context_sanitizer_test",
+    size = "small",
+    srcs = ["zenz_context_sanitizer_test.cc"],
+    deps = [
+        ":zenz_context_sanitizer",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_test(
+    name = "zenz_prompt_builder_test",
+    size = "small",
+    srcs = ["zenz_prompt_builder_test.cc"],
+    deps = [
+        ":zenz_prompt_builder",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_test(
+    name = "zenz_client_context_test",
+    size = "small",
+    srcs = ["zenz_client_context_test.cc"],
+    deps = [
+        ":zenz_client_context",
+        "//protocol:commands_cc_proto",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_test(
+    name = "zenz_context_assembler_test",
+    size = "small",
+    srcs = ["zenz_context_assembler_test.cc"],
+    deps = [
+        ":zenz_context_assembler",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_test(
+    name = "zenz_context_selector_test",
+    size = "small",
+    srcs = ["zenz_context_selector_test.cc"],
+    deps = [
+        ":zenz_context_selector",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_test(
+    name = "zenz_output_validator_test",
+    size = "small",
+    srcs = ["zenz_output_validator_test.cc"],
+    deps = [
+        ":zenz_output_validator",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_test(
+    name = "session_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["session_test.cc"],
+    shard_count = 8,
+    deps = [
+        ":ime_context",
+        ":keymap",
+        ":session",
+        "//base:system_util",
+        "//base:vlog",
+        "//base/strings:assign",
+        "//base/strings:unicode",
+        "//composer",
+        "//composer:key_parser",
+        "//composer:table",
+        "//config:config_handler",
+        "//converter:attribute",
+        "//converter:converter_mock",
+        "//converter:segments",
+        "//data_manager/testing:mock_data_manager",
+        "//dictionary:dictionary_interface",
+        "//dictionary:pos_matcher",
+        "//engine",
+        "//engine:engine_converter",
+        "//engine:engine_factory",
+        "//engine:engine_mock",
+        "//engine:mock_data_engine_factory",
+        "//engine:modules",
+        "//protocol:candidate_window_cc_proto",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//protocol:user_dictionary_storage_cc_proto",
+        "//request:conversion_request",
+        "//request:request_test_util",
+        "//rewriter:transliteration_rewriter",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+        "//testing:test_peer",
+        "//transliteration",
+        "@com_google_absl//absl/log",
+        "@com_google_absl//absl/log:check",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/strings:str_format",
+        "@com_google_absl//absl/time",
+    ],
+)
+
+mozc_cc_test(
+    name = "session_regression_test",
+    size = "small",
+    srcs = [
+        "common.h",
+        "session_regression_test.cc",
+    ],
+    shard_count = 8,
+    deps = [
+        ":ime_context",
+        ":session",
+        ":session_handler",
+        "//composer:key_parser",
+        "//composer:table",
+        "//config:config_handler",
+        "//data_manager/testing:mock_data_manager",
+        "//engine",
+        "//engine:mock_data_engine_factory",
+        "//protocol:candidate_window_cc_proto",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:request_test_util",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+        "@com_google_absl//absl/flags:flag",
+        "@com_google_absl//absl/log:check",
+    ],
+)
+
+mozc_cc_library(
+    name = "session_handler",
+    srcs = [
+        "common.h",
+        "session_handler.cc",
+    ],
+    hdrs = ["session_handler.h"],
+    visibility = [
+        "//android/jni:__pkg__",
+        "//ios:__pkg__",
+    ],
+    deps = [
+        ":keymap",
+        ":session",
+        ":zenz_context_request",
+        "//base:clock",
+        "//base:stopwatch",
+        "//base:util",
+        "//base:version",
+        "//base:vlog",
+        "//base/protobuf:message",
+        "//composer",
+        "//composer:table",
+        "//config:character_form_manager",
+        "//config:config_handler",
+        "//data_manager",
+        "//engine",
+        "//engine:engine_interface",
+        "//engine:supplemental_model_interface",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//protocol:dictionary_cost_limits",
+        "//protocol:engine_builder_cc_proto",
+        "//protocol:user_dictionary_storage_cc_proto",
+        "//storage:lru_cache",
+        "@com_google_absl//absl/container:flat_hash_set",
+        "@com_google_absl//absl/flags:flag",
+        "@com_google_absl//absl/log",
+        "@com_google_absl//absl/random",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/time",
+        "@com_google_absl//absl/types:span",
+    ] + mozc_select_enable_session_watchdog([
+        "//base:process",
+        ":session_watch_dog",
+    ]),
+)
+
+mozc_cc_library(
+    name = "session_handler_test_util",
+    testonly = True,
+    srcs = [
+        "common.h",
+        "session_handler_test_util.cc",
+    ],
+    hdrs = ["session_handler_test_util.h"],
+    deps = [
+        ":session_handler",
+        "//base:config_file_stream",
+        "//base:file_util",
+        "//config:character_form_manager",
+        "//config:config_handler",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//testing:mozctest",
+        "@com_google_absl//absl/flags:flag",
+    ],
+)
+
+mozc_cc_test(
+    name = "session_handler_benchmark_test",
+    size = "small",
+    srcs = ["session_handler_benchmark_test.cc"],
+    tags = [
+        "manual",
+        "noandroid",
+    ],
+    deps = [
+        ":session_handler",
+        "//config:config_handler",
+        "//data_manager/oss:oss_data_manager",
+        "//engine",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//testing:benchmark",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_test(
+    name = "session_handler_test",
+    size = "small",
+    timeout = "long",
+    srcs = [
+        "common.h",
+        "session_handler_test.cc",
+    ],
+    data = [
+        "//data_manager/oss:mozc.data",
+        "//data_manager/testing:mock_mozc.data",
+    ],
+    deps = [
+        ":keymap",
+        ":session_handler",
+        ":session_handler_test_util",
+        "//base:clock",
+        "//base:clock_mock",
+        "//base:port",
+        "//composer:query",
+        "//config:config_handler",
+        "//data_manager",
+        "//data_manager/testing:mock_data_manager",
+        "//engine",
+        "//engine:engine_interface",
+        "//engine:engine_mock",
+        "//engine:mock_data_engine_factory",
+        "//engine:modules",
+        "//engine:supplemental_model_interface",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//protocol:engine_builder_cc_proto",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+        "//testing:test_peer",
+        "@com_google_absl//absl/flags:flag",
+        "@com_google_absl//absl/log:check",
+        "@com_google_absl//absl/random",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings:string_view",
+        "@com_google_absl//absl/time",
+    ] + mozc_select(
+        macos = [
+            ":macos_dictionary_cost_service",
+            "//ipc:macos_dictionary_cost_socket",
+        ],
+    ) + mozc_select_enable_supplemental_model([
+        "//supplemental_model:supplemental_model_factory",
+        "//supplemental_model:supplemental_model_registration",
+    ]),
+)
+
+mozc_cc_library(
+    name = "macos_dictionary_cost_service",
+    srcs = ["macos_dictionary_cost_service.cc"],
+    hdrs = ["macos_dictionary_cost_service.h"],
+    target_compatible_with = ["@platforms//os:macos"],
+    deps = ["//ipc:macos_dictionary_cost_socket"],
+)
+
+mozc_cc_test(
+    name = "macos_dictionary_cost_service_test",
+    size = "small",
+    srcs = ["macos_dictionary_cost_service_test.cc"],
+    target_compatible_with = ["@platforms//os:macos"],
+    deps = [
+        ":macos_dictionary_cost_service",
+        "//ipc:macos_dictionary_cost_socket",
+    ],
+)
+
+mozc_cc_library(
+    name = "session_server",
+    srcs = [
+        "common.h",
+        "session_server.cc",
+    ],
+    hdrs = ["session_server.h"],
+    tags = ["noandroid"],
+    visibility = ["//server:__pkg__"],
+    deps = [
+        ":session_handler",
+        "//base:vlog",
+        "//engine:engine_factory",
+        "//ipc",
+        "//ipc:named_event",
+        "//protocol:commands_cc_proto",
+        "@com_google_absl//absl/log",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/time",
+    ] + mozc_select(
+        macos = [
+            ":macos_dictionary_cost_service",
+            "//base:const",
+            "//base:system_util",
+            "//ipc:macos_dictionary_cost_socket",
+        ],
+    ),
+)
+
+mozc_cc_binary(
+    name = "session_client_main",
+    srcs = [
+        "session_client_main.cc",
+    ],
+    copts = ["$(STACK_FRAME_UNLIMITED)"],  # session_client_main.cc
+    tags = ["noandroid"],
+    deps = [
+        ":session",
+        "//base:file_stream",
+        "//base:file_util",
+        "//base:init_mozc",
+        "//base:system_util",
+        "//base:util",
+        "//base/protobuf:message",
+        "//composer:key_parser",
+        "//engine:engine_factory",
+        "//engine:engine_interface",
+        "//protocol:commands_cc_proto",
+        "@com_google_absl//absl/flags:flag",
+        "@com_google_absl//absl/log",
+        "@com_google_absl//absl/status",
+    ],
+)
+
+mozc_cc_library(
+    name = "session_watch_dog",
+    srcs = ["session_watch_dog.cc"],
+    hdrs = ["session_watch_dog.h"],
+    tags = ["noandroid"],
+    deps = [
+        "//base:clock",
+        "//base:cpu_stats",
+        "//base:system_util",
+        "//base:thread",
+        "//base:vlog",
+        "//client",
+        "//client:client_interface",
+        "@com_google_absl//absl/log",
+        "@com_google_absl//absl/log:check",
+        "@com_google_absl//absl/synchronization",
+        "@com_google_absl//absl/time",
+        "@com_google_absl//absl/types:span",
+    ],
+)
+
+mozc_cc_test(
+    name = "session_watch_dog_test",
+    size = "small",
+    srcs = ["session_watch_dog_test.cc"],
+    tags = [
+        "noandroid",
+        "nomac",  # TODO(b/281742982) flaky for mac on forge
+    ],
+    deps = [
+        ":session_watch_dog",
+        "//base:cpu_stats",
+        "//client:client_mock",
+        "//testing:gunit_main",
+        "@com_google_absl//absl/base:core_headers",
+        "@com_google_absl//absl/log:check",
+        "@com_google_absl//absl/memory",
+        "@com_google_absl//absl/synchronization",
+        "@com_google_absl//absl/time",
+    ],
+)
+
+mozc_cc_library(
+    name = "key_info_util",
+    srcs = ["key_info_util.cc"],
+    hdrs = ["key_info_util.h"],
+    visibility = [
+        "//client:__pkg__",
+        "//win32/base:__pkg__",
+    ],
+    deps = [
+        ":keymap",
+        "//base:config_file_stream",
+        "//base:util",
+        "//composer:key_event_util",
+        "//composer:key_parser",
+        "//config:config_handler",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "@com_google_absl//absl/log",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/types:span",
+    ],
+)
+
+mozc_cc_test(
+    name = "key_info_util_test",
+    size = "small",
+    srcs = ["key_info_util_test.cc"],
+    deps = [
+        ":key_info_util",
+        "//composer:key_event_util",
+        "//composer:key_parser",
+        "//config:config_handler",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_py_binary(
+    name = "gen_session_stress_test_data",
+    srcs = ["gen_session_stress_test_data.py"],
+)
+
+mozc_run_build_tool(
+    name = "session_stress_test_data",
+    srcs = {
+        "--input": [
+            "//data/test/quality_regression_test:oss.tsv",
+        ],
+    },
+    outs = {
+        "--output": "session_stress_test_data.h",
+    },
+    tool = ":gen_session_stress_test_data",
+)
+
+mozc_cc_library(
+    name = "random_keyevents_generator",
+    srcs = [
+        "random_keyevents_generator.cc",
+        ":session_stress_test_data",
+    ],
+    hdrs = ["random_keyevents_generator.h"],
+    deps = [
+        ":keymap",
+        "//base:japanese_util",
+        "//base:util",
+        "//base:vlog",
+        "//composer:key_parser",
+        "//protocol:commands_cc_proto",
+        "@com_google_absl//absl/base",
+        "@com_google_absl//absl/log:check",
+        "@com_google_absl//absl/random",
+        "@com_google_absl//absl/random:distributions",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/types:span",
+    ],
+)
+
+mozc_cc_test(
+    name = "random_keyevents_generator_test",
+    size = "small",
+    srcs = ["random_keyevents_generator_test.cc"],
+    deps = [
+        ":random_keyevents_generator",
+        "//protocol:commands_cc_proto",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_test(
+    name = "session_handler_stress_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = [
+        "common.h",
+        "session_handler_stress_test.cc",
+    ],
+    shard_count = 16,
+    tags = ["noandroid"],  # TODO(b/73698251): disabled due to errors
+    deps = [
+        ":random_keyevents_generator",
+        ":session_handler_tool",
+        "//engine:engine_factory",
+        "//protocol:commands_cc_proto",
+        "//request:request_test_util",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+        "@com_google_absl//absl/flags:flag",
+        "@com_google_absl//absl/log",
+    ],
+)
+
+mozc_cc_library(
+    name = "session_handler_tool",
+    testonly = 1,
+    srcs = ["session_handler_tool.cc"],
+    hdrs = ["session_handler_tool.h"],
+    tags = ["noandroid"],  # TODO(b/73698251): disabled due to errors
+    deps = [
+        ":session_handler",
+        "//base:config_file_stream",
+        "//base:file_util",
+        "//base:number_util",
+        "//base:text_normalizer",
+        "//base:util",
+        "//base/protobuf:descriptor",
+        "//base/protobuf:message",
+        "//base/protobuf:text_format",
+        "//base/strings:assign",
+        "//composer:key_parser",
+        "//config:character_form_manager",
+        "//config:config_handler",
+        "//engine:engine_factory",
+        "//engine:engine_interface",
+        "//protocol:candidate_window_cc_proto",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:request_test_util",
+        "@com_google_absl//absl/base:no_destructor",
+        "@com_google_absl//absl/log",
+        "@com_google_absl//absl/log:check",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/types:span",
+    ],
+)
+
+mozc_cc_binary(
+    name = "session_handler_main",
+    testonly = 1,
+    srcs = ["session_handler_main.cc"],
+    tags = ["noandroid"],  # TODO(b/73698251): disabled due to errors
+    deps = [
+        ":session_handler_tool",
+        "//base:file_stream",
+        "//base:file_util",
+        "//base:init_mozc",
+        "//base:system_util",
+        "//base/protobuf:message",
+        "//data_manager",
+        "//data_manager/oss:oss_data_manager",
+        "//data_manager/testing:mock_data_manager",
+        "//engine",
+        "//protocol:candidate_window_cc_proto",
+        "//protocol:commands_cc_proto",
+        "@com_google_absl//absl/flags:flag",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+    ] + mozc_select(
+        default = [
+            "//data_manager/android:android_data_manager",
+            "//data_manager/google:google_data_manager",
+        ],
+        oss = [],
+    ),
+)
+
+mozc_cc_test(
+    name = "session_handler_scenario_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["session_handler_scenario_test.cc"],
+    data = [
+        "//data/test/session/scenario:scenario_files",
+    ],
+    shard_count = 8,
+    tags = [
+        "noandroid",  # TODO(b/73698251): disabled due to errors
+    ],
+    deps = [
+        ":session_handler_test_util",
+        ":session_handler_tool",
+        "//base:file_stream",
+        "//base:file_util",
+        "//engine:engine_interface",
+        "//engine:mock_data_engine_factory",
+        "//protocol:commands_cc_proto",
+        "//request:request_test_util",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+        "@com_google_absl//absl/base:no_destructor",
+        "@com_google_absl//absl/container:flat_hash_map",
+        "@com_google_absl//absl/flags:flag",
+        "@com_google_absl//absl/flags:reflection",
+        "@com_google_absl//absl/log",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/strings:str_format",
+    ] + mozc_select_enable_supplemental_model([
+        "//supplemental_model:supplemental_model_factory",
+        "//supplemental_model:supplemental_model_registration",
+    ]),
+)
+
+mozc_cc_library(
+    name = "ime_context",
+    srcs = ["ime_context.cc"],
+    hdrs = ["ime_context.h"],
+    deps = [
+        ":key_event_transformer",
+        ":keymap",
+        "//composer",
+        "//composer:table",
+        "//config:config_handler",
+        "//engine:engine_converter_interface",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "@com_google_absl//absl/base:no_destructor",
+        "@com_google_absl//absl/log:check",
+        "@com_google_absl//absl/memory",
+        "@com_google_absl//absl/time",
+    ],
+)
+
+mozc_cc_library(
+    name = "keymap",
+    srcs = ["keymap.cc"],
+    hdrs = ["keymap.h"],
+    visibility = ["//gui/config_dialog:__pkg__"],
+    deps = [
+        "//base:config_file_stream",
+        "//base:file_stream",
+        "//base:util",
+        "//base/container:flat_map",
+        "//base/protobuf:repeated_field",
+        "//composer:key_event_util",
+        "//composer:key_parser",
+        "//config:config_handler",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "@com_google_absl//absl/container:flat_hash_map",
+        "@com_google_absl//absl/container:flat_hash_set",
+        "@com_google_absl//absl/log",
+        "@com_google_absl//absl/log:check",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_library(
+    name = "vertical_writing_key_transform",
+    srcs = ["vertical_writing_key_transform.cc"],
+    hdrs = ["vertical_writing_key_transform.h"],
+    deps = [
+        ":keymap",
+        "//composer:key_event_util",
+        "//protocol:commands_cc_proto",
+    ],
+)
+
+mozc_cc_library(
+    name = "key_event_transformer",
+    srcs = ["key_event_transformer.cc"],
+    hdrs = ["key_event_transformer.h"],
+    deps = [
+        "//base:japanese_util",
+        "//composer:key_event_util",
+        "//config:config_handler",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "@com_google_absl//absl/container:flat_hash_map",
+        "@com_google_absl//absl/log",
+        "@com_google_absl//absl/log:check",
+    ],
+)
+
+mozc_cc_test(
+    name = "ime_context_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["ime_context_test.cc"],
+    tags = ["noandroid"],  # TODO(b/73698251): disabled due to errors
+    deps = [
+        ":ime_context",
+        ":keymap",
+        "//composer",
+        "//composer:table",
+        "//config:character_form_manager",
+        "//config:config_handler",
+        "//converter:converter_interface",
+        "//converter:converter_mock",
+        "//converter:segments",
+        "//engine:engine_converter",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//testing:gunit_main",
+        "//testing:testing_util",
+        "@com_google_absl//absl/strings:string_view",
+        "@com_google_absl//absl/time",
+    ],
+)
+
+mozc_cc_test(
+    name = "keymap_test",
+    size = "small",
+    srcs = [
+        "keymap_test.cc",
+    ],
+    deps = [
+        ":keymap",
+        "//base:config_file_stream",
+        "//composer:key_parser",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+        "//testing:test_peer",
+        "@com_google_absl//absl/container:flat_hash_set",
+    ],
+)
+
+mozc_cc_test(
+    name = "vertical_writing_key_transform_test",
+    size = "small",
+    srcs = ["vertical_writing_key_transform_test.cc"],
+    deps = [
+        ":keymap",
+        ":vertical_writing_key_transform",
+        "//composer:key_parser",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_test(
+    name = "key_event_transformer_test",
+    size = "small",
+    srcs = ["key_event_transformer_test.cc"],
+    tags = ["noandroid"],  # TODO(b/73698251): disabled due to errors
+    deps = [
+        ":key_event_transformer",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//testing:gunit_main",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_library(
+    name = "zenz_context_request",
+    srcs = ["zenz_context_request.cc"],
+    hdrs = ["zenz_context_request.h"],
+    deps = [
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+    ],
+)
+
+mozc_cc_test(
+    name = "zenz_context_request_test",
+    size = "small",
+    srcs = ["zenz_context_request_test.cc"],
+    deps = [
+        ":zenz_context_request",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//testing:gunit_main",
+    ],
+)
+
+# Linux-only long-lived spawning-thread manager for PR_SET_PDEATHSIG.
+# Used by the desktop Linux factory; packaging remains a separate gate.
+mozc_cc_library(
+    name = "zenz_linux_scorer_launch_manager",
+    srcs = ["zenz_linux_scorer_launch_manager.cc"],
+    hdrs = ["zenz_linux_scorer_launch_manager.h"],
+    target_compatible_with = ["@platforms//os:linux"],
+    visibility = ["//session:__pkg__"],
+)
+
+# SessionHandler-level external-dictionary integration tests (mock + OSS data).
+mozc_cc_test(
+    name = "external_dictionary_session_handler_e2e_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["external_dictionary_session_handler_e2e_test.cc"],
+    data = ["//data_manager/oss:mozc.data"],
+    deps = [
+        ":session_handler",
+        ":session_handler_test_util",
+        "//base:file_util",
+        "//base/file:temp_dir",
+        "//config:config_handler",
+        "//data_manager",
+        "//data_manager/testing:mock_data_manager",
+        "//dictionary:external_dictionary_manager",
+        "//engine",
+        "//protocol:candidate_window_cc_proto",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+    ],
+)

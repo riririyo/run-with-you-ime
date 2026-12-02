@@ -1,0 +1,900 @@
+// Copyright 2010-2021, Google Inc.
+// All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are
+// met:
+//
+//     * Redistributions of source code must retain the above copyright
+// notice, this list of conditions and the following disclaimer.
+//     * Redistributions in binary form must reproduce the above
+// copyright notice, this list of conditions and the following disclaimer
+// in the documentation and/or other materials provided with the
+// distribution.
+//     * Neither the name of Google Inc. nor the names of its
+// contributors may be used to endorse or promote products derived from
+// this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+// OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+// LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+// Protocol messages to be used for mozc configuration.
+syntax = "proto2";
+
+package mozc.config;
+
+option java_outer_classname = "ProtoConfig";
+option java_package = "org.mozc.android.inputmethod.japanese.protobuf";
+
+message GeneralConfig {
+  //////////////////////////////////////////////////////////////
+  //
+  // General config (1-9)
+  //
+
+  // config version, corresponding to the suffix of config file
+  optional uint32 config_version = 1 [default = 0];
+
+  // The product version that wrote this config
+  optional string last_modified_product_version = 2 [default = "0.0.0.0"];
+
+  // last modified time in UTC second
+  optional uint64 last_modified_time = 3 [default = 0, jstype = JS_STRING];
+
+  // These fields are not used now
+  // platform of machine that wrote this config
+  optional string platform = 4 [default = ""];
+
+  // UI locale of machine that wrote this config
+  optional string ui_locale = 5 [default = ""];
+
+  // Whether to upload usage stats
+  // This flag is used only for Android.
+  optional bool upload_usage_stats = 6 [default = false];
+}
+
+message Config {
+  reserved 2 to 9;  // Moved to GeneralConfig
+
+  // General config and logging/debugging:
+  // We won't use 2-9 and 20-39 ids anymore for historical reasons.
+  optional GeneralConfig general_config = 1;
+
+  //////////////////////////////////////////////////////////////
+  //
+  // Logging/Debugging (10-19)
+  //
+
+  // set verbose level of logging library (FLAGS_v)
+  optional int32 verbose_level = 10 [default = 0];
+
+  reserved 11;
+  reserved "log_all_commands";
+
+  //////////////////////////////////////////////////////////////
+  //
+  // Misc fields (20-39)
+  //
+
+  // Incognito mode:
+  // Disable all mutable operation if incognito_mode is true
+  // Clients needs to check ConversionRequest::incognito_mode() instead
+  // of Config::incognito_mode(), as the incoginto mode can also set
+  // via Options.
+  optional bool incognito_mode = 20 [default = false];
+
+  reserved 21;
+  reserved "upload_usage_stats";
+
+  // whether to show the set default dialog on startup
+  optional bool check_default = 22 [default = true];
+
+  // Presentation mode:
+  // disable all suggestion temporally.
+  optional bool presentation_mode = 23 [default = false];
+
+  //////////////////////////////////////////////////////////////
+  //
+  // Basic features (40-79)
+  //
+  enum PreeditMethod {
+    ROMAN = 0;
+    KANA = 1;
+  }
+
+  // Explicit English spelling exceptions. The bundled catalog is opt-in per
+  // word via AUTO_ASCII / CANDIDATE_ONLY; the product enables the feature
+  // for both new and existing profiles when unset. Explicit OFF is kept.
+  message EnglishInputException {
+    enum Behavior {
+      AUTO_ASCII = 0;
+      CANDIDATE_ONLY = 1;
+    }
+    optional string input = 1;
+    optional string preferred = 2;
+    optional Behavior behavior = 3 [default = AUTO_ASCII];
+    optional bool enabled = 4 [default = true];
+    // Immutable catalog identifier for untouched Mozkey-managed entries.
+    // UI edits strip this value and record a suppression tombstone.
+    optional string system_preset_id = 5;
+  }
+  optional bool enable_english_input_exceptions = 1060 [default = false];
+  repeated EnglishInputException english_input_exceptions = 1061;
+  optional bool auto_update_english_presets = 1062 [default = true];
+  repeated string suppressed_english_preset_ids = 1063;
+
+  // Roman/Kana
+  optional PreeditMethod preedit_method = 40 [default = ROMAN];
+
+  enum SessionKeymap {
+    // If NONE is selected, it will be replaced with MSIME or KOTOERI.
+    // NONE is used only for a placeholder, so a configuration program
+    // should not show NONE as one of selections.  NONE should be the
+    // last of the items due to the limitation of the Qt GUI's
+    // implementation. Note that keymap number should be correspoinding
+    // to the index of QComboBox in config dialog. Since NONE is not
+    // used, we set -1 here.
+    NONE = -1;
+    CUSTOM = 0;
+    ATOK = 1;
+    MSIME = 2;
+    KOTOERI = 3;
+    MOBILE = 4;
+    CHROMEOS = 5;
+    OVERLAY_HENKAN_MUHENKAN_TO_IME_ON_OFF = 100;
+    OVERLAY_FOR_TEST = 10000;
+  }
+  optional SessionKeymap session_keymap = 41 [default = NONE];
+
+  // custom keymap
+  // TODO(taku): replace it with repeated field
+  optional bytes custom_keymap_table = 42;
+
+  // custom roman table
+  optional bytes custom_roman_table = 43;
+
+  // Stable ID of a bundled romaji table preset. Empty means a manually
+  // customized table or Mozc's default. The snapshot in custom_roman_table
+  // is retained for compatibility; ConfigHandler resolves this ID to the
+  // current bundled revision when loading settings.
+  optional string roman_table_preset_id = 1400 [default = ""];
+  // Stable fingerprint of the saved snapshot. Detect external user edits and
+  // fall back to custom mode rather than silently overwriting their table.
+  optional fixed64 roman_table_preset_snapshot_hash = 1401;
+
+  // User-created local romaji presets. Their identifiers are immutable; names
+  // and contents may change only through the owner's explicit operations.
+  message UserRomanTablePreset {
+    optional string id = 1;
+    optional string name = 2;
+    optional bytes table = 3;
+  }
+  repeated UserRomanTablePreset user_roman_table_presets = 1402;
+
+  // Read-only UTF-8 TSV file (reading TAB candidate).  The source remains
+  // disabled unless the user explicitly opts in.  Never reuse these field IDs.
+  optional bool enable_external_dictionary = 1065 [default = false];
+  optional string external_dictionary_path = 1066 [default = ""];
+  // Ordered UTF-8 TSV sources. The legacy path stays as a fallback.
+  repeated string external_dictionary_paths = 1067;
+
+  // Metadata keyed by path, not by the position in external_dictionary_paths.
+  // The legacy path list remains authoritative for registration and ordering.
+  // Missing metadata (including older configs) means exact matching only.
+  message ExternalDictionarySourceOptions {
+    enum MatchMode {
+      EXACT = 0;
+      EXACT_AND_PREFIX = 1;
+    }
+    optional string path = 1;
+    optional string display_name = 2;
+    optional MatchMode match_mode = 3 [default = EXACT];
+  }
+  repeated ExternalDictionarySourceOptions external_dictionary_source_options = 1068;
+
+  enum PunctuationMethod {
+    TOUTEN_KUTEN = 0;
+    COMMA_PERIOD = 1;
+    TOUTEN_PERIOD = 2;
+    COMMA_KUTEN = 3;
+  }
+  optional PunctuationMethod punctuation_method = 45 [default = TOUTEN_KUTEN];
+
+  enum SymbolMethod {
+    CORNER_BRACKET_MIDDLE_DOT = 0;
+    SQUARE_BRACKET_SLASH = 1;
+    CORNER_BRACKET_SLASH = 2;
+    SQUARE_BRACKET_MIDDLE_DOT = 3;
+  }
+  optional SymbolMethod symbol_method = 46
+      [default = CORNER_BRACKET_MIDDLE_DOT];
+
+  enum FundamentalCharacterForm {
+    FUNDAMENTAL_INPUT_MODE = 0;  // follow the input mode
+    FUNDAMENTAL_FULL_WIDTH = 1;  // always FullWidth
+    FUNDAMENTAL_HALF_WIDTH = 2;  // always HalfWidth
+  }
+  optional FundamentalCharacterForm space_character_form = 47
+      [default = FUNDAMENTAL_INPUT_MODE];
+
+  // If this flag is true, Mozc toggles preedit method with some predefined
+  // key events when IME is turned on.  Otherwise, Mozc ignores such kind of
+  // key events so that their preferred can be preserved even when the toggle
+  // key is pressed by accident.
+  // As for Mozc, only Windows client supports such kind of toggle so this flag
+  // is currently valid only on Windows.
+  //
+  // Background:
+  //   Traditional Japanese IMEs have used "Roma-Ji" key in Japanese 106/109
+  //   keyboard to toggle the preedit method between Roman and Kana style and
+  //   this behavior was finally adopted into JIS X 4064:2002 as a basic
+  //   functionality which is expected to support by a Japanese Input Method.
+  //   However, people who are not aware of this functionality have been
+  //   puzzled because the default key stroke is likely to be pressed
+  //   by accident.
+  optional bool use_keyboard_to_change_preedit_method = 48 [default = false];
+
+  // User history learning
+  enum HistoryLearningLevel {
+    DEFAULT_HISTORY = 0;
+    READ_ONLY = 1;
+    NO_HISTORY = 2;
+  }
+  optional HistoryLearningLevel history_learning_level = 50
+      [default = DEFAULT_HISTORY];
+
+  // Preserve already committed Mozc and Zenz learning when an immediate
+  // Backspace, Undo, or similar cancellation follows the commit.  Text deletion
+  // and preedit restoration are unaffected.  The existing behavior is default.
+  optional bool preserve_learning_on_commit_undo = 1064 [default = false];
+
+  // The style of candidate selection shortcut.
+  // Note that if the current Request has SpecialRomajiTable (== the keyevent
+  // is from a virtual keyboard), shortcut is no-op.
+  enum SelectionShortcut {
+    NO_SHORTCUT = 0;
+    SHORTCUT_123456789 = 1;
+    SHORTCUT_ASDFGHJKL = 2;
+  }
+  optional SelectionShortcut selection_shortcut = 52
+      [default = SHORTCUT_123456789];
+
+  // character form (Halfwidth/Fullwidth
+  enum CharacterForm {
+    HALF_WIDTH = 0;
+    FULL_WIDTH = 1;
+    LAST_FORM = 2;
+    NO_CONVERSION = 3;
+  }
+  message CharacterFormRule {
+    optional string group = 1;
+    optional CharacterForm preedit_character_form = 2 [default = FULL_WIDTH];
+    optional CharacterForm conversion_character_form = 3 [default = FULL_WIDTH];
+  }
+  repeated CharacterFormRule character_form_rules = 54;
+
+  // Automatically switch composition mode.
+  optional bool auto_switch_composition_mode = 56 [default = true];
+
+  // Toggle to use cascanding window for debugging.
+  optional bool use_cascading_window = 58 [default = true];
+
+  // Shift key mode switch
+  enum ShiftKeyModeSwitch {
+    OFF = 0;                  // Case insensitive
+    ASCII_INPUT_MODE = 1;     // MSIME, ATOK behavior
+    KATAKANA_INPUT_MODE = 2;  // Kotoeri behavior
+  }
+  optional ShiftKeyModeSwitch shift_key_mode_switch = 59
+      [default = ASCII_INPUT_MODE];
+
+  enum NumpadCharacterForm {
+    NUMPAD_INPUT_MODE = 0;
+    NUMPAD_FULL_WIDTH = 1;
+    NUMPAD_HALF_WIDTH = 2;
+    NUMPAD_DIRECT_INPUT = 3;
+  }
+  optional NumpadCharacterForm numpad_character_form = 60
+      [default = NUMPAD_HALF_WIDTH];
+
+  enum AutoConversionKey {
+    AUTO_CONVERSION_OFF = 0;
+    AUTO_CONVERSION_KUTEN = 1;
+    AUTO_CONVERSION_TOUTEN = 2;
+    AUTO_CONVERSION_QUESTION_MARK = 4;
+    AUTO_CONVERSION_EXCLAMATION_MARK = 8;
+  }
+  optional bool use_auto_conversion = 61 [default = false];
+
+  // can't use AutoConversionKey as a type since
+  // undefined enum type is not correctly handled.
+  optional uint32 auto_conversion_key = 62 [default = 13];
+
+  enum DirectCommitKey {
+    DIRECT_COMMIT_OFF = 0;
+    DIRECT_COMMIT_KUTEN = 1;
+    DIRECT_COMMIT_TOUTEN = 2;
+    DIRECT_COMMIT_QUESTION_MARK = 4;
+    DIRECT_COMMIT_EXCLAMATION_MARK = 8;
+    DIRECT_COMMIT_OPEN_PARENTHESIS = 16;
+    DIRECT_COMMIT_CLOSE_PARENTHESIS = 32;
+    DIRECT_COMMIT_OPEN_BRACKET = 64;
+    DIRECT_COMMIT_CLOSE_BRACKET = 128;
+    DIRECT_COMMIT_MIDDLE_DOT = 256;
+  }
+  // Mozkey disables direct commit by default in ConfigHandler but initially
+  // selects `、。？！「」` for when the feature is enabled.
+  optional bool use_direct_commit = 1001 [default = false];
+
+  // can't use DirectCommitKey as a type since
+  // undefined enum type is not correctly handled.
+  optional uint32 direct_commit_key = 1002 [default = 0];
+
+  // Mac only config items: yen_sign_character and use_japanese_layout.
+  enum YenSignCharacter {
+    YEN_SIGN = 0;
+    BACKSLASH = 1;
+  }
+  // Mac-original JIS key layout has "yen-sign" key which generates
+  // U+00A5 instead of U+005C and sometimes users get troubles with
+  // them because they expect backslashes which are rendered as
+  // yen-sign.  If this configuration is BACKSLASH, Mozc will
+  // interpret U+005C even when the original key event is U+00A5.
+  optional YenSignCharacter yen_sign_character = 63 [default = YEN_SIGN];
+
+  // Use Japanese keyboard layout even when the user uses other
+  // keyboard layouts.  In Mac OSX people can use several keyboard
+  // layouts such like French or Spanish but some people want to use
+  // Japanese layout for Japanese.  See http://b/2917320
+  optional bool use_japanese_layout = 64 [default = false];
+
+  // Use kana modifier insensitive conversion.
+  // e.g. かつこう -> 学校
+  // Note that Request message has the same field.
+  // - Request's one is controlled by the client. A user cannot control it.
+  //   On the other hand Config's is under a user's control.
+  // - Whether the feature is activated or not is decided by logical-AND
+  //   of Request's and Config's.
+  optional bool use_kana_modifier_insensitive_conversion = 65 [default = false];
+
+  // Use typing correction feature.
+  // e.g. sunkai -> 深海
+  optional bool use_typing_correction = 66 [default = false];
+
+  // The duration in millisecond to determine the timeout.
+  // If the duration between key inputs is more than this value,
+  // a SessionCommand::STOP_KEY_TOGGLING is prepended to the next key input.
+  // If the value is 0, STOP_KEY_TOGGLING is not sent.
+  optional int32 composing_timeout_threshold_msec = 67 [default = 0];
+
+  // The keymaps which are loaded on top of `session_keymap`.
+  // Overlay keymaps are prioritized over `session_keymap`.
+  // They are used to partially modify the session keymap, for example
+  // using Henkan key as IME_ON.
+  repeated SessionKeymap overlay_keymaps = 68 [packed = true];
+
+  // Use live conversion.
+  // If this is true, the current composition is converted on every character
+  // input without committing the previous live conversion result.
+  // Mozkey enables this by default in ConfigHandler.
+  optional bool use_live_conversion = 69 [default = false];
+
+  // Delay in milliseconds before applying live conversion after character input.
+  // If this value is 0, live conversion is applied immediately.
+  optional uint32 live_conversion_delay_msec = 70 [default = 228];
+
+  // Minimum reading length in Unicode characters before live conversion is
+  // allowed.  The default keeps single-character particles such as 「に」,
+  // 「を」, and 「が」 from being converted too eagerly while typing.
+  optional uint32 live_conversion_min_key_length = 71 [default = 2];
+
+  // When live conversion is disabled, the initial Convert command in
+  // composition mode opens the conversion candidate window without advancing
+  // the focused candidate. Mozkey enables this by default in ConfigHandler.
+  optional bool show_candidate_window_on_initial_conversion = 72
+      [default = false];
+
+  // Use asynchronous zenz live correction after normal live conversion.
+  // Mozkey enables this by default in ConfigHandler.
+  optional bool use_zenz_live_correction = 1003 [default = false];
+
+  // Debounce in milliseconds before submitting a zenz live correction request
+  // after normal live conversion has been computed. Normally the Mozc result is
+  // already visible during this delay; deferred presentation can keep the
+  // previous preedit visible instead.
+  optional uint32 zenz_live_correction_delay_msec = 1004 [default = 700];
+
+  // Keep the pre-Zenz preedit visible while Zenz live correction is pending.
+  // Mozc conversion still runs first and remains the validation baseline and
+  // fallback. If Zenz is not scheduled or its result is not adopted, the Mozc
+  // result is shown.
+  optional bool defer_live_conversion_display_until_zenz_result = 1026
+      [default = false];
+
+  // Maximum time to keep the normal Mozc live-conversion result hidden after a
+  // Zenz request has actually been submitted. This is used only by deferred
+  // presentation. If the deadline expires, the pending Zenz generation is
+  // abandoned and the already-computed Mozc result is revealed.
+  optional uint32 zenz_deferred_presentation_timeout_msec = 1028
+      [default = 250];
+
+  // Timeout in milliseconds for one zenz live correction request.
+  optional uint32 zenz_live_correction_timeout_msec = 1005 [default = 180];
+
+  // Minimum reading length in Unicode characters before zenz is allowed to run.
+  optional uint32 zenz_live_correction_min_key_length = 1006 [default = 2];
+
+  // Maximum left context length in Unicode characters.
+  // The runtime sanitizer may further drop this context when it looks sensitive.
+  optional uint32 zenz_live_correction_left_context_length = 1007 [default = 24];
+
+  // Allow zenz output not found in Mozc candidates to be shown as a synthetic
+  // live preedit. v0 uses this only for live preedit display, not dictionary
+  // registration.
+  optional bool use_zenz_synthetic_candidate = 1008 [default = true];
+
+  // Windows named pipe endpoint for zenz_scorer.exe.
+  optional string zenz_live_correction_pipe_name = 1009
+      [default = "\\\\.\\pipe\\mozc_zenz_scorer"];
+
+  // Debug logging for zenz live correction.
+  optional bool zenz_live_correction_debug = 1010 [default = false];
+
+  // Legacy combined Zenz feedback switch (recording, automatic reuse, and
+  // Zenz-to-Mozc history learning). Keep field 1011 for configuration backward
+  // compatibility. The three independent fields below inherit this value
+  // when absent; do not reuse or renumber this field.
+  // The legacy runtime and settings dialog continue to use 1011 in Phase 1.
+  optional bool use_zenz_feedback_learning = 1011 [default = false];
+
+  // Independent learning permissions. ConfigHandler applies the legacy setting
+  // to each missing field, or enables all three for a fresh Mozkey profile.
+  // Raw left context is never stored by the feedback TSV.
+  // Automatic recording of accepted and rejected Zenz observations.
+  optional bool use_zenz_feedback_recording = 1041 [default = false];
+
+  // Automatic use of saved feedback for ranking, fast reuse and auto-block.
+  // Explicit user hard blocks are outside this switch.
+  optional bool use_zenz_feedback_reuse = 1042 [default = false];
+
+  // Additional Mozc user-history learning from explicitly accepted Zenz
+  // corrections. The Mozc history and input-privacy policies still apply.
+  optional bool use_zenz_mozc_history_learning = 1043 [default = false];
+
+  // Experimental opt-in: reverse-check the final adopted Zenz surface against
+  // the complete typed reading. OFF by default, including existing profiles.
+  // Additional reverse-conversion work is performed only when enabled.
+  optional bool use_zenz_strict_reading_preservation = 1044 [default = false];
+
+  // Opt in to allowing Zenz to create, replace, or remove emoji. When off,
+  // only the user's existing emoji sequences may appear in adopted Zenz output.
+  // Independent of ordinary Mozc emoji conversion candidates (field 89).
+  optional bool allow_zenz_emoji_changes = 1050 [default = false];
+
+  // Exclude short full-sequence readings from automatic Zenz feedback
+  // promotion, fast reuse, and rejection. Explicit manual hard blocks
+  // remain effective. Recording and Mozc history are not affected.
+  optional bool use_zenz_feedback_min_key_length = 1039 [default = true];
+  optional uint32 zenz_feedback_min_key_length = 1040 [default = 7];
+
+  // When enabled, repeated divergent commits of the same full-sequence Zenz
+  // correction dynamically suppress that correction as an effective block.
+  // This does not write an irreversible hard-reject record; changing the
+  // settings re-evaluates existing feedback data.
+  optional bool use_zenz_auto_block_rejected_correction = 1018
+      [default = false];
+
+  // Minimum number of ordinary rejected observations required before the
+  // auto-block policy may suppress the same key/context/value correction.
+  // The field name is retained for config compatibility; this is a minimum
+  // reject count, not the complete auto-block condition.
+  optional uint32 zenz_auto_block_reject_threshold = 1019 [default = 1];
+
+  // Minimum percentage of ordinary rejects among accepted + ordinary rejected
+  // observations required for auto-block. The ratio is evaluated only within
+  // the exact key/context/value bucket used by the auto-block policy.
+  optional uint32 zenz_auto_block_minimum_reject_percentage = 1027
+      [default = 50];
+
+  // Zenzai v3/v3.2 condition fields. Empty values are omitted from the prompt.
+  // These are not chat prompts; they are mapped to zenz special-token fields:
+  // U+EE03 profile, U+EE04 topic, U+EE05 style, U+EE06 settings.
+  optional string zenz_live_correction_profile = 1012 [default = ""];
+  optional string zenz_live_correction_topic = 1013 [default = ""];
+  optional string zenz_live_correction_style = 1014 [default = ""];
+  optional string zenz_live_correction_settings = 1015 [default = ""];
+
+  // Zenzai v3.2 right-context support. The actual text is taken from
+  // commands::Context::following_text when the client supplies it. Mozkey keeps
+  // this enabled in its product defaults.
+  optional bool use_zenz_live_correction_right_context = 1016
+      [default = true];
+  optional uint32 zenz_live_correction_right_context_length = 1017
+      [default = 6];
+
+  //////////////////////////////////////////////////////////////
+  //
+  // Dictionary (80-99)
+  //
+  optional bool use_date_conversion = 80 [default = true];
+  optional bool use_single_kanji_conversion = 81 [default = true];
+  optional bool use_symbol_conversion = 82 [default = true];
+  optional bool use_number_conversion = 83 [default = true];
+  optional bool use_emoticon_conversion = 84 [default = true];
+  optional bool use_calculator = 85 [default = true];
+  optional bool use_t13n_conversion = 86 [default = true];
+  optional bool use_zip_code_conversion = 87 [default = true];
+  optional bool use_spelling_correction = 88 [default = true];
+
+  // If use_emoji_conversion is true, the user can input emoji characters
+  // by converting from a query string (e.g. "いぬ → 🐶" [U+1F436]).
+  // Even if it is false, users might be able to input emoji characters
+  // with other ways.
+  // Note: Some characters can be either of text and emoji.  It would be ideal
+  // to use the variation sequence to specify emoji presentation [U+FE0E],
+  // although it is not implemented yet.
+  // See: http://unicode.org/reports/tr51/#Presentation_Style
+  optional bool use_emoji_conversion = 89 [default = false];
+
+  message InformationListConfig {
+    optional bool use_local_usage_dictionary = 1 [default = true];
+    reserved 2;
+    reserved "use_web_usage_dictionary";
+    reserved 10;
+    reserved "web_service_entries";
+  }
+  optional InformationListConfig information_list_config = 90;
+
+  //////////////////////////////////////////////////////////////
+  //
+  // Suggest (100-119)
+  //
+  // Suggest is a feature of word suggestion with prefix search.
+  // When you type "あ", you may get "ありがとう", "朝" (あさ), "明日" (あした)
+  // as suggested words.
+  //
+  // Use history-based suggest feature.
+  // If this is true, your previously typed words are prioritized.
+  optional bool use_history_suggest = 100 [default = true];
+
+  // Use dictionary-based suggest feature.
+  // If this is true, words in the word dictionary are suggested even if
+  // you haven't typed before.
+  optional bool use_dictionary_suggest = 101 [default = true];
+
+  // Include realtime conversion candidates in suggestions.
+  optional bool use_realtime_conversion = 102 [default = true];
+
+  // Size of suggestions.
+  optional uint32 suggestions_size = 110 [default = 3];
+
+  //////////////////////////////////////////////////////////////
+  //
+  // Renderer (120-179)
+  //
+  // Use mode indicator feature.
+  optional bool use_mode_indicator = 120 [default = true];
+
+  // Windows input-mode indicator color theme. SYSTEM follows the current
+  // Windows app appearance; explicit DARK/LIGHT remain fixed until changed by
+  // the user. CUSTOM uses windows_mode_indicator_custom_style.
+  enum WindowsModeIndicatorTheme {
+    WINDOWS_MODE_INDICATOR_THEME_SYSTEM = 0;
+    WINDOWS_MODE_INDICATOR_THEME_DARK = 1;
+    WINDOWS_MODE_INDICATOR_THEME_LIGHT = 2;
+    WINDOWS_MODE_INDICATOR_THEME_CUSTOM = 3;
+  }
+  optional WindowsModeIndicatorTheme windows_mode_indicator_theme = 1029
+      [default = WINDOWS_MODE_INDICATOR_THEME_SYSTEM];
+
+  message WindowsModeIndicatorCustomStyle {
+    // Color values are stored as 0xRRGGBB, not Windows COLORREF.
+    optional uint32 ascii_background_color = 1 [default = 0xf5f8fc];
+    optional uint32 ascii_border_color = 2 [default = 0x5c7491];
+    optional uint32 ascii_text_color = 3 [default = 0x1c2634];
+    optional uint32 ascii_shadow_color = 4 [default = 0x788291];
+
+    optional uint32 hiragana_background_color = 5 [default = 0xebfcf8];
+    optional uint32 hiragana_border_color = 6 [default = 0x24968c];
+    optional uint32 hiragana_text_color = 7 [default = 0x124e48];
+    optional uint32 hiragana_shadow_color = 8 [default = 0x69918a];
+
+    optional uint32 katakana_background_color = 9 [default = 0xf4f4ff];
+    optional uint32 katakana_border_color = 10 [default = 0x626cd7];
+    optional uint32 katakana_text_color = 11 [default = 0x303469];
+    optional uint32 katakana_shadow_color = 12 [default = 0x78789b];
+
+    // Geometry values are logical pixels at 96 DPI unless otherwise noted.
+    optional uint32 width = 13 [default = 36];
+    optional uint32 height = 14 [default = 28];
+    optional uint32 corner_radius = 15 [default = 8];
+    // Label size is in points.
+    optional uint32 label_size = 16 [default = 12];
+    optional uint32 border_thickness = 17 [default = 1];
+    optional uint32 shadow_blur = 18 [default = 4];
+    optional uint32 shadow_opacity_percent = 19 [default = 22];
+    optional int32 shadow_offset_x = 20 [default = 0];
+    optional int32 shadow_offset_y = 21 [default = 1];
+  }
+  optional WindowsModeIndicatorCustomStyle
+      windows_mode_indicator_custom_style = 1030;
+
+  // Use dark mode for candidate window and ruby overlay on Windows.
+  // Deprecated UI-wise. Newer clients should use the per-window appearance
+  // settings below and keep this field synchronized for backward compatibility.
+  optional bool use_dark_mode_candidate_window = 121 [default = false];
+
+  // On Windows TSF, render unresolved trailing Roman input with a subdued
+  // system appearance. This changes presentation only; composer state and
+  // submitted text are unchanged.
+  optional bool dim_pending_roman_input = 1031 [default = false];
+
+  // User-visible dimness of unresolved Roman input. 0 keeps high contrast,
+  // while larger values move the text closer to the sampled background.
+  // Windows UI/runtime clamps the supported value to 0..100.
+  optional uint32 pending_roman_dimness_percent = 1032 [default = 85];
+
+  // Presentation colors for an applied Zenz live correction.
+  // These settings are currently consumed by Windows TSF. Color values are
+  // stored as 0xRRGGBB. When a custom flag is false, Windows preserves the
+  // existing target/live-conversion presentation for that color channel.
+  optional bool use_custom_zenz_live_correction_text_color = 1033
+      [default = false];
+  optional uint32 zenz_live_correction_text_color = 1034
+      [default = 0x000000];
+  optional bool use_custom_zenz_live_correction_background_color = 1035
+      [default = false];
+  optional uint32 zenz_live_correction_background_color = 1036
+      [default = 0xddeeff];
+  optional bool use_custom_zenz_live_correction_underline_color = 1037
+      [default = true];
+  optional uint32 zenz_live_correction_underline_color = 1038
+      [default = 0xc4dc6c];
+
+  // Customize preedit display attributes on Windows TSF.
+  // Color values are stored as 0xRRGGBB, not Windows COLORREF.
+
+  // Raw/input preedit text.
+  optional bool use_custom_preedit_text_color = 122 [default = false];
+  optional uint32 preedit_text_color = 123 [default = 0xff5000];
+
+  optional bool use_custom_preedit_background_color = 124 [default = false];
+  optional uint32 preedit_background_color = 125 [default = 0xffffcc];
+
+  optional bool use_custom_preedit_underline_color = 126 [default = false];
+  optional uint32 preedit_underline_color = 127 [default = 0xff0000];
+
+  // Converted/target preedit segment.
+  optional bool use_custom_preedit_target_text_color = 128 [default = false];
+  optional uint32 preedit_target_text_color = 129 [default = 0x000000];
+
+  optional bool use_custom_preedit_target_background_color = 130 [default = false];
+  optional uint32 preedit_target_background_color = 131 [default = 0xddeeff];
+
+  optional bool use_custom_preedit_target_underline_color = 132 [default = false];
+  optional uint32 preedit_target_underline_color = 133 [default = 0x0066ff];
+
+  // Font family name for candidate and ruby windows on Windows.
+  // Empty string means the platform/default font.
+  optional string candidate_ruby_font_name = 134 [default = ""];
+
+  // Show ruby window during live conversion on Windows.
+  optional bool show_live_conversion_ruby_window = 135 [default = false];
+
+
+  enum RendererWindowColorTheme {
+    RENDERER_WINDOW_COLOR_LIGHT = 0;
+    RENDERER_WINDOW_COLOR_DARK = 1;
+    RENDERER_WINDOW_COLOR_CUSTOM = 2;
+    RENDERER_WINDOW_COLOR_FOLLOW_CANDIDATE = 3;
+    // Follow the current desktop application appearance on Windows/macOS.
+    RENDERER_WINDOW_COLOR_AUTO = 4;
+  }
+
+  message CandidateWindowColorPalette {
+    // Color values are stored as 0xRRGGBB, not Windows COLORREF.
+    optional uint32 background_color = 1 [default = 0xffffff];
+    optional uint32 text_color = 2 [default = 0x000000];
+    optional uint32 selected_background_color = 3 [default = 0xd1eaff];
+    optional uint32 selected_border_color = 4 [default = 0x7facdd];
+    optional uint32 border_color = 5 [default = 0x969696];
+    optional uint32 shortcut_text_color = 6 [default = 0x777777];
+    optional uint32 shortcut_background_color = 7 [default = 0xf3f4ff];
+    optional uint32 description_text_color = 8 [default = 0x888888];
+    optional uint32 footer_text_color = 9 [default = 0x4c4c4c];
+    optional uint32 footer_background_color = 10 [default = 0xffffff];
+    optional uint32 footer_border_color = 11 [default = 0x606060];
+    optional uint32 scrollbar_background_color = 12 [default = 0xe0e0e0];
+    optional uint32 scrollbar_indicator_color = 13 [default = 0x7590b8];
+  }
+
+  message RubyWindowColorPalette {
+    // Color values are stored as 0xRRGGBB, not Windows COLORREF.
+    optional uint32 background_color = 1 [default = 0xffffff];
+    optional uint32 text_color = 2 [default = 0x000000];
+    optional uint32 border_color = 3 [default = 0x969696];
+  }
+
+  // Candidate, prediction/suggestion, and ruby window appearance on desktop
+  // renderers (Windows and macOS).
+  // CONVERSION, TRANSLITERATION, and USAGE use the candidate window appearance.
+  // PREDICTION and SUGGESTION use the suggest window appearance.
+  // RubyWindow has its own compact palette.
+  optional RendererWindowColorTheme candidate_window_color_theme = 136
+      [default = RENDERER_WINDOW_COLOR_AUTO];
+  optional CandidateWindowColorPalette candidate_window_custom_color_palette =
+      137;
+
+  optional RendererWindowColorTheme suggest_window_color_theme = 138
+      [default = RENDERER_WINDOW_COLOR_AUTO];
+  optional CandidateWindowColorPalette suggest_window_custom_color_palette =
+      139;
+
+  optional RendererWindowColorTheme ruby_window_color_theme = 140
+      [default = RENDERER_WINDOW_COLOR_AUTO];
+  optional RubyWindowColorPalette ruby_window_custom_color_palette = 141;
+
+  // Window corner radius. 0 means square corners.
+  optional uint32 candidate_window_custom_corner_radius = 142 [default = 6];
+  optional uint32 suggest_window_custom_corner_radius = 143 [default = 6];
+  optional uint32 ruby_window_custom_corner_radius = 144 [default = 9];
+
+  // Candidate-like and ruby window size. 100 means the current default size.
+  optional uint32 candidate_window_size_percent = 145 [default = 100];
+  optional uint32 suggest_window_size_percent = 146 [default = 100];
+  optional uint32 ruby_window_size_percent = 147 [default = 100];
+
+  // Whole-window opacity. 100 is fully opaque. Values are clamped by the
+  // renderer so that the UI cannot become accidentally invisible.
+  optional uint32 candidate_window_opacity_percent = 148 [default = 100];
+  optional uint32 suggest_window_opacity_percent = 149 [default = 100];
+  optional uint32 ruby_window_opacity_percent = 150 [default = 90];
+
+  // Custom shadow. Size 0, distance 0 with size 0, or opacity 0 disables
+  // the custom shadow. Size and distance are logical pixels and are DPI-scaled
+  // by the renderer. Angle is screen-space degrees: 0=right, 45=down-right,
+  // 90=down. Distance 0 creates an even shadow on all sides.
+  optional uint32 candidate_window_shadow_size = 151 [default = 5];
+  optional uint32 candidate_window_shadow_opacity_percent = 152 [default = 10];
+  optional uint32 candidate_window_shadow_angle_degrees = 153 [default = 45];
+  optional uint32 candidate_window_shadow_distance = 154 [default = 6];
+  optional uint32 suggest_window_shadow_size = 155 [default = 5];
+  optional uint32 suggest_window_shadow_opacity_percent = 156 [default = 10];
+  optional uint32 suggest_window_shadow_angle_degrees = 157 [default = 45];
+  optional uint32 suggest_window_shadow_distance = 158 [default = 6];
+  optional uint32 ruby_window_shadow_size = 159 [default = 5];
+  optional uint32 ruby_window_shadow_opacity_percent = 160 [default = 8];
+  optional uint32 ruby_window_shadow_angle_degrees = 161 [default = 45];
+  optional uint32 ruby_window_shadow_distance = 162 [default = 3];
+
+  // Do not reuse these tags. A locally tested build assigned Ruby spacing to
+  // them and could reinterpret unknown fields preserved in existing configs.
+  reserved 164, 165, 166;
+
+  // Ruby window spacing. These are Mozkey-specific logical design values at
+  // the 150% (144 DPI) baseline and are additionally scaled by
+  // ruby_window_size_percent. Mozkey-specific fields use the 1000+ range.
+  optional uint32 ruby_window_horizontal_padding = 1020 [default = 14];
+  optional uint32 ruby_window_vertical_padding = 1021 [default = 6];
+  optional uint32 ruby_window_composition_gap = 1022 [default = 4];
+
+  // Font weights use the Windows LOGFONT scale. The settings UI exposes
+  // 100-step values from 100 (Thin) through 900 (Black). 400 matches the
+  // upstream Mozc candidate/suggestion text weight and is also used for ruby.
+  optional uint32 candidate_window_font_weight = 1023 [default = 400];
+  optional uint32 suggest_window_font_weight = 1024 [default = 400];
+  optional uint32 ruby_window_font_weight = 1025 [default = 400];
+
+  // Independent font families for candidate/suggestion/live-ruby windows.
+  // Missing fields inherit the legacy candidate_ruby_font_name (tag 134).
+  // Explicitly present empty strings request the platform's default font.
+  optional string candidate_window_font_name = 1047 [default = ""];
+  optional string suggest_window_font_name = 1048 [default = ""];
+  optional string ruby_window_font_name = 1049 [default = ""];
+
+  // Ruby placement independent of the glyph/layout appearance.  Old profiles
+  // preserve caret-following behavior. Percentages refer to the active
+  // monitor's usable screen area; offsets are logical pixels/points.
+  enum RubyWindowPlacementMode {
+    RUBY_WINDOW_FOLLOW_PREEDIT = 0;
+    RUBY_WINDOW_FIXED_SCREEN = 1;
+  }
+  optional RubyWindowPlacementMode ruby_window_placement_mode = 1051
+      [default = RUBY_WINDOW_FOLLOW_PREEDIT];
+  optional uint32 ruby_window_fixed_x_percent = 1052 [default = 50];
+  optional uint32 ruby_window_fixed_y_percent = 1053 [default = 50];
+  optional int32 ruby_window_fixed_offset_x = 1054 [default = 0];
+  optional int32 ruby_window_fixed_offset_y = 1055 [default = 0];
+  // Maximum ruby width as a percentage of the active monitor's work area.
+  // Used by the Windows and macOS fixed-mode renderers.
+  optional uint32 ruby_window_fixed_wrap_width_percent = 1056 [default = 90];
+
+  enum WindowsImeIconStyle {
+    WINDOWS_IME_ICON_DEFAULT = 0;
+    WINDOWS_IME_ICON_MONOCHROME_BLACK = 1;
+    WINDOWS_IME_ICON_MONOCHROME_WHITE = 2;
+    WINDOWS_IME_ICON_MONOCHROME_HIGH_CONTRAST = 3;
+  }
+  optional WindowsImeIconStyle windows_ime_icon_style = 163
+      [default = WINDOWS_IME_ICON_DEFAULT];
+
+  // Independent conversion status overlay, shared by Windows and macOS.
+  // Field numbers are Mozkey-specific and must never be reused.
+  enum ConversionStatusIndicatorShape {
+    CONVERSION_STATUS_PILL = 0;
+    CONVERSION_STATUS_CIRCLE = 1;
+    CONVERSION_STATUS_ROUNDED_RECT = 2;
+  }
+  enum ConversionStatusIndicatorLabel {
+    CONVERSION_STATUS_FULL_LABEL = 0;
+    CONVERSION_STATUS_SYMBOL = 1;
+    CONVERSION_STATUS_COLOR_ONLY = 2;
+  }
+  enum ConversionStatusIndicatorPlacement {
+    CONVERSION_STATUS_AUTO = 0;
+    CONVERSION_STATUS_RUBY_SIDE = 1;
+    CONVERSION_STATUS_RUBY_ABOVE = 2;
+    CONVERSION_STATUS_PREEDIT_ABOVE = 3;
+    CONVERSION_STATUS_PREEDIT_BELOW = 4;
+  }
+  message ConversionStatusIndicatorStyle {
+    optional ConversionStatusIndicatorShape shape = 1
+        [default = CONVERSION_STATUS_PILL];
+    optional ConversionStatusIndicatorLabel label = 2
+        [default = CONVERSION_STATUS_FULL_LABEL];
+    optional ConversionStatusIndicatorPlacement placement = 3
+        [default = CONVERSION_STATUS_AUTO];
+    // Colors are 0xRRGGBB. "Pending" describes the asynchronous operation,
+    // not necessarily the provenance of the visible preedit.
+    optional uint32 mozc_color = 4 [default = 0x586b85];
+    optional uint32 zenz_pending_color = 5 [default = 0x847438];
+    optional uint32 zenz_color = 6 [default = 0x338d85];
+    optional uint32 reading_color = 7 [default = 0x747d8c];
+    optional uint32 text_color = 8 [default = 0xffffff];
+    optional uint32 border_color = 9 [default = 0x354357];
+    optional uint32 width = 10 [default = 56];
+    optional uint32 height = 11 [default = 22];
+    optional uint32 font_size = 12 [default = 11];
+    optional uint32 corner_radius = 13 [default = 7];
+    optional uint32 border_width = 14 [default = 0];
+    optional uint32 opacity_percent = 15 [default = 93];
+    optional uint32 shadow_size = 16 [default = 3];
+    optional uint32 shadow_opacity_percent = 17 [default = 12];
+    optional uint32 shadow_angle_degrees = 18 [default = 45];
+    optional uint32 shadow_distance = 19 [default = 2];
+    optional int32 offset_x = 20 [default = 0];
+    optional int32 offset_y = 21 [default = 0];
+    optional uint32 gap = 22 [default = 5];
+    // Empty selects the native system font; UTF-8 family name otherwise.
+    optional string font_family = 23 [default = ""];
+  }
+  // Enabled by default only when the setting is absent. An explicitly saved
+  // false value continues to be honored for existing user configurations.
+  optional bool show_conversion_status_indicator = 1045 [default = true];
+  optional ConversionStatusIndicatorStyle conversion_status_indicator_style = 1046;
+
+  //////////////////////////////////////////////////////////////
+  //
+  // Cloud (300-319)
+  //
+  // Configuration for cloud sync feature. This field is obsolete.
+  reserved 300;
+  reserved "sync_config";
+  reserved 301;
+  reserved "allow_cloud_handwriting";
+  reserved 996;
+  reserved "pinyin_config";
+  reserved 998;
+  reserved "hangul_config";
+  reserved 999;
+  reserved "chewing_config";
+}

@@ -1,0 +1,21 @@
+EXPORTS
+    EnsureAllApplicationPackagesPermisssions
+    RegisterTIP
+    RegisterTIPRollback
+    UnregisterTIP
+    UnregisterTIPRollback
+    OpenUninstallSurveyPage
+    ShutdownServer
+    RestoreUserIMEEnvironment
+    HideCancelButton
+    SaveCustomActionData
+    RestoreServiceState
+    StopCacheService
+    InstallMozcFirewallRules
+    RemoveMozcFirewallRules
+    InitialInstallation
+    InitialInstallationCommit
+    EnableTipProfile
+    FixupConfigFilePermission
+    WriteApValue
+    WriteApValueRollback
