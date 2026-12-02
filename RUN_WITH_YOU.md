@@ -187,7 +187,20 @@ table, 2000 learned rows, 1000 suppressed words, 200 application rows, six
 topics, a 120-character context) and fails if the average is above 3 ms; the
 numbers are printed as `RWY_BENCH` lines (and copied to the annotations of the
 "Prediction tests (Linux)" run). Measured in CI, debug build (`-c dbg`, slower
-than the shipped build): BENCH_PLACEHOLDER
+than the shipped build): 
+(run 46933527517, GitHub-hosted Ubuntu runner)
+
+| Step | average | p99 | max |
+|---|---|---|---|
+| Zero-query display (`Decode`) | 1.54 ms | 2.99 ms | 4.01 ms |
+| Typing boost (`TopicBoostWeights`, once per prediction while typing kana) | 1.12 ms | 1.43 ms | 2.04 ms |
+| Display + commit (`Decode` + `RecordCommit`) | 1.47 ms | 2.93 ms | 3.20 ms |
+
+This is with the heavy setup above, in a debug build; a normal user (no
+300-row personal table) and the release build are faster. It is a few
+milliseconds at most, but not "free": the typing boost runs on every prediction
+while kana is typed. Caching the topic row lookups per commit would be the next
+step if it ever feels slow.
 
 ### Idea: gray text inside the input field (inline completion), not built
 Research: showing the top candidate in gray inside the field and accepting it
@@ -255,6 +268,17 @@ personal data. `--user-dictionary` also writes a Mozc dictionary import file
 12. Show what was learned: `python3 -I tools/run_with_you/show_learned.py`.
 
 ## Known problems
+- **Third round (settings, removal, learning) is not verified on a real
+  Windows PC.** The Linux tests cover the logic and files; the settings dialog
+  group, the Ctrl+Delete removal of a continuation candidate (it relies on the
+  candidate being marked deletable and on the zero-query candidate window
+  accepting the key; the keymap binds Ctrl+Delete in the Prediction state),
+  and switching the zero-query suggestion on/off from the setting are only
+  compiled. "Ignored" is counted when the next commit happens after the list
+  was built, so a list that was built but not drawn also counts as ignored.
+- The new settings take effect after "Apply" for the server; the files
+  (`continuation_learned.tsv`, `continuation_suppress.tsv`, the `off` rows) are
+  re-read about once a minute.
 - **The application features were not tried on a real Windows PC either.**
   CI builds the installer and the Linux tests cover the logic (tone, topic
   memory per application, surrounding text, user file), but reading the
