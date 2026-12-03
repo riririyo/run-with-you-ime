@@ -289,6 +289,19 @@ message Config {
   // typing slip (added after the first candidate; nothing is replaced), and
   // learning of the slips the user corrected by retyping.
   optional bool run_with_you_typo_suggest = 1079 [default = true];
+  // sakiyomi stage 3: gray text after the typed text while typing (inline
+  // completion), accepted with the key below. Shown only while there is
+  // uncommitted text, only when the suggestions are confident; the first
+  // Backspace removes only the gray text and turns it off until the next
+  // commit.
+  optional bool run_with_you_inline_completion = 1080 [default = true];
+  enum InlineCompletionAcceptKey {
+    INLINE_ACCEPT_ENTER = 0;
+    INLINE_ACCEPT_TAB = 1;
+    INLINE_ACCEPT_RIGHT = 2;
+  }
+  optional InlineCompletionAcceptKey run_with_you_inline_accept_key = 1081
+      [default = INLINE_ACCEPT_ENTER];
 
   // The style of candidate selection shortcut.
   // Note that if the current Request has SpecialRomajiTable (== the keyevent

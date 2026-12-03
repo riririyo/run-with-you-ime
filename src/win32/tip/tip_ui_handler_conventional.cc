@@ -608,6 +608,20 @@ void UpdateCommand(TipTextService* text_service, ITfContext* context,
   TipPrivateContext* private_context = text_service->GetPrivateContext(context);
   if (private_context != nullptr) {
     *command->mutable_output() = private_context->last_output();
+    // sakiyomi: the gray inline completion lives only in the text field; the
+    // renderer windows (reading overlay, indicator) show the typed text.
+    commands::Preedit* preedit = command->mutable_output()->mutable_preedit();
+    while (preedit->segment_size() > 0 &&
+           preedit->segment(preedit->segment_size() - 1)
+               .is_inline_completion()) {
+      preedit->mutable_segment()->RemoveLast();
+    }
+    if (preedit->segment_size() == 0 &&
+        !private_context->last_output().has_preedit()) {
+      command->mutable_output()->clear_preedit();
+    }
+    // sakiyomi: the "覚えました" notice is shown once.
+    private_context->mutable_last_output()->clear_notice();
     private_context->GetUiElementManager()->OnUpdate(text_service, context);
   }
 

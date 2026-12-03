@@ -38,6 +38,7 @@
 #include "protocol/renderer_command.pb.h"
 #include "renderer/win32/candidate_window.h"
 #include "renderer/win32/indicator_window.h"
+#include "renderer/win32/notice_window.h"
 #include "renderer/win32/infolist_window.h"
 #include "renderer/win32/ruby_window.h"
 #include "renderer/win32/win32_renderer_util.h"
@@ -79,6 +80,8 @@ class WindowManager {
   std::unique_ptr<InfolistWindow> infolist_window_;
   std::unique_ptr<RubyWindow> ruby_window_;
   std::unique_ptr<ConversionStatusWindow> conversion_status_window_;
+  // sakiyomi: "覚えました" notice.
+  std::unique_ptr<NoticeWindow> notice_window_;
   std::unique_ptr<LayoutManager> layout_manager_;
   client::SendCommandInterface* send_command_interface_;
   POINT last_position_;

@@ -50,6 +50,7 @@ jobs:
             //prediction:dictionary_predictor_test \
             //prediction:predictor_test \
             //session:run_with_you_session_test \
+            //session:inline_completion_test \
             2>&1 | tee ../bazel.log || {
               python3 -I ../.github/scripts/annotate_log.py ../bazel.log
               exit 1

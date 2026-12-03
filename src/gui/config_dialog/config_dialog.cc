@@ -785,6 +785,23 @@ ConfigDialog::ConfigDialog()
   helpers_layout->addWidget(rwy_learn_notice_);
   helpers_layout->addWidget(rwy_english_);
   helpers_layout->addWidget(rwy_my_info_);
+  // Stage 3: gray text inside the input field.
+  rwy_inline_ = new QCheckBox(
+      QStringLiteral("打っている途中に、続きを入力欄の中に灰色で先出しする"
+                     "（Backspaceで灰色だけ消えます）"),
+      helpers);
+  helpers_layout->addWidget(rwy_inline_);
+  auto* inline_row = new QHBoxLayout();
+  inline_row->addSpacing(24);
+  inline_row->addWidget(
+      new QLabel(QStringLiteral("灰色を本物の文字にするキー"), helpers));
+  rwy_inline_accept_ = new QComboBox(helpers);
+  rwy_inline_accept_->addItem(QStringLiteral("Enter"));
+  rwy_inline_accept_->addItem(QStringLiteral("Tab"));
+  rwy_inline_accept_->addItem(QStringLiteral("→（右矢印）"));
+  inline_row->addWidget(rwy_inline_accept_);
+  inline_row->addStretch(1);
+  helpers_layout->addLayout(inline_row);
   auto* copy_row = new QHBoxLayout();
   copy_row->addWidget(new QLabel(
       QStringLiteral("コピー履歴を残す数（0でオフ。「こぴー」と打つと候補に出ます）"),
@@ -826,10 +843,13 @@ ConfigDialog::ConfigDialog()
                    [rwy_changed](bool) { rwy_changed(); });
   for (QCheckBox* box :
        {rwy_number_format_, rwy_number_fullwidth_, rwy_number_comma_,
-        rwy_typo_}) {
+        rwy_typo_, rwy_inline_}) {
     QObject::connect(box, &QCheckBox::toggled, this,
                      [rwy_changed](bool) { rwy_changed(); });
   }
+  QObject::connect(rwy_inline_accept_,
+                   QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+                   [rwy_changed](int) { rwy_changed(); });
   QObject::connect(rwy_english_, &QCheckBox::toggled, this,
                    [rwy_changed](bool) { rwy_changed(); });
   QObject::connect(rwy_my_info_, &QCheckBox::toggled, this,
@@ -6504,6 +6524,9 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
   rwy_learn_notice_->setChecked(config.run_with_you_learn_notice());
   rwy_number_format_->setChecked(config.run_with_you_number_format());
   rwy_typo_->setChecked(config.run_with_you_typo_suggest());
+  rwy_inline_->setChecked(config.run_with_you_inline_completion());
+  rwy_inline_accept_->setCurrentIndex(
+      static_cast<int>(config.run_with_you_inline_accept_key()));
   rwy_number_fullwidth_->setChecked(config.run_with_you_number_fullwidth());
   rwy_number_comma_->setChecked(config.run_with_you_number_comma());
   rwy_my_info_->setChecked(config.run_with_you_my_info());
@@ -6943,6 +6966,21 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
   config->set_run_with_you_learn_notice(rwy_learn_notice_->isChecked());
   config->set_run_with_you_number_format(rwy_number_format_->isChecked());
   config->set_run_with_you_typo_suggest(rwy_typo_->isChecked());
+  config->set_run_with_you_inline_completion(rwy_inline_->isChecked());
+  switch (rwy_inline_accept_->currentIndex()) {
+    case 1:
+      config->set_run_with_you_inline_accept_key(
+          config::Config::INLINE_ACCEPT_TAB);
+      break;
+    case 2:
+      config->set_run_with_you_inline_accept_key(
+          config::Config::INLINE_ACCEPT_RIGHT);
+      break;
+    default:
+      config->set_run_with_you_inline_accept_key(
+          config::Config::INLINE_ACCEPT_ENTER);
+      break;
+  }
   config->set_run_with_you_number_fullwidth(rwy_number_fullwidth_->isChecked());
   config->set_run_with_you_number_comma(rwy_number_comma_->isChecked());
   config->set_run_with_you_my_info(rwy_my_info_->isChecked());

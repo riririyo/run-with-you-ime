@@ -339,6 +339,11 @@ std::string NormalizeRomaji(absl::string_view romaji);
 std::string EscapeField(absl::string_view text);
 std::string UnescapeField(absl::string_view text);
 
+// sakiyomi: the one-line "覚えました" notice, waiting for the session to put
+// it into the output (Output.notice). Only the latest one is kept.
+void SetLearnedNotice(absl::string_view text);
+std::string TakeLearnedNotice();
+
 }  // namespace mozc::prediction
 
 #endif  // MOZC_PREDICTION_PERSONAL_MEMORY_H_

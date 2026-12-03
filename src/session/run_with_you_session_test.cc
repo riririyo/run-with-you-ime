@@ -46,6 +46,7 @@
 #include "engine/engine.h"
 #include "engine/mock_data_engine_factory.h"
 #include "prediction/continuation_decoder.h"
+#include "prediction/personal_memory.h"
 #include "prediction/topic_memory.h"
 #include "protocol/candidate_window.pb.h"
 #include "protocol/commands.pb.h"
@@ -178,6 +179,124 @@ TEST_F(RunWithYouSessionTest, NothingWhenSwitchedOff) {
   ASSERT_TRUE(session_->Commit(&command));
   ASSERT_TRUE(command.output().has_result());
   EXPECT_FALSE(command.output().has_candidate_window()) << Dump(command.output());
+}
+
+std::string Preedit(const commands::Output& output, bool with_gray) {
+  std::string out;
+  for (const auto& segment : output.preedit().segment()) {
+    if (segment.is_inline_completion() && !with_gray) continue;
+    out += segment.value();
+  }
+  return out;
+}
+
+class InlineCompletionSessionTest : public RunWithYouSessionTest {
+ protected:
+  void SetUp() override {
+    RunWithYouSessionTest::SetUp();
+    commands::Capability capability;
+    capability.set_inline_completion(true);
+    session_->set_client_capability(capability);
+    // Teach the user history a phrase: type it and commit it as kana.
+    commands::Command command;
+    for (int i = 0; i < 2; ++i) {
+      Type("kyouhaiitenki", &command);
+      command.Clear();
+      ASSERT_TRUE(session_->Commit(&command));
+    }
+  }
+
+  // Types like the client does (SendKey), so that the gray text is added.
+  void SendChars(const std::string& chars, commands::Command* command) {
+    for (const char c : chars) {
+      command->Clear();
+      command->mutable_input()->set_type(commands::Input::SEND_KEY);
+      command->mutable_input()->mutable_key()->set_key_code(c);
+      session_->SendKey(command);
+    }
+  }
+  bool SendSpecial(commands::KeyEvent::SpecialKey key,
+                   commands::Command* command) {
+    command->Clear();
+    command->mutable_input()->set_type(commands::Input::SEND_KEY);
+    command->mutable_input()->mutable_key()->set_special_key(key);
+    return session_->SendKey(command);
+  }
+};
+
+TEST_F(InlineCompletionSessionTest, GrayTextAcceptAndBackspace) {
+  commands::Command command;
+  SendChars("kyouha", &command);
+  ASSERT_TRUE(command.output().has_preedit()) << Dump(command.output());
+  ASSERT_EQ(command.output().inline_completion(), "いいてんき")
+      << Preedit(command.output(), true);
+  EXPECT_EQ(Preedit(command.output(), false), "きょうは");
+  EXPECT_EQ(command.output().preedit().cursor(), 4);  // before the gray text
+
+  // Enter takes the gray text into the uncommitted text; nothing committed.
+  ASSERT_TRUE(SendSpecial(commands::KeyEvent::ENTER, &command));
+  EXPECT_FALSE(command.output().has_result()) << Dump(command.output());
+  EXPECT_EQ(Preedit(command.output(), false), "きょうはいいてんき");
+  EXPECT_FALSE(command.output().has_inline_completion());
+  // The next Enter commits as usual.
+  ASSERT_TRUE(SendSpecial(commands::KeyEvent::ENTER, &command));
+  ASSERT_TRUE(command.output().has_result());
+  EXPECT_EQ(command.output().result().value(), "きょうはいいてんき");
+
+  // Backspace removes only the gray text, and none comes back in the sentence.
+  SendChars("kyouha", &command);
+  ASSERT_EQ(command.output().inline_completion(), "いいてんき");
+  ASSERT_TRUE(SendSpecial(commands::KeyEvent::BACKSPACE, &command));
+  EXPECT_EQ(Preedit(command.output(), true), "きょうは");
+  EXPECT_FALSE(command.output().has_inline_completion());
+  SendChars("i", &command);
+  EXPECT_FALSE(command.output().has_inline_completion());
+  EXPECT_EQ(Preedit(command.output(), true), "きょうはい");
+  // After the commit it may come again.
+  ASSERT_TRUE(SendSpecial(commands::KeyEvent::ENTER, &command));
+  ASSERT_TRUE(command.output().has_result());
+}
+
+TEST_F(InlineCompletionSessionTest, OffBySettingOrWithoutClientSupport) {
+  config::Config config = config_;
+  config.set_run_with_you_inline_completion(false);
+  session_->SetConfig(config);
+  commands::Command command;
+  SendChars("kyouha", &command);
+  EXPECT_FALSE(command.output().has_inline_completion());
+  ASSERT_TRUE(SendSpecial(commands::KeyEvent::ENTER, &command));
+  EXPECT_TRUE(command.output().has_result());  // Enter commits as before
+
+  session_->SetConfig(config_);
+  session_->set_client_capability(commands::Capability());
+  SendChars("kyouha", &command);
+  EXPECT_FALSE(command.output().has_inline_completion());
+}
+
+// The "覚えました" notice prepared during a command goes into its output once.
+TEST_F(RunWithYouSessionTest, LearnedNoticeGoesToTheOutputOnce) {
+  prediction::SetLearnedNotice("覚えました：かのじょ → 彼女（notepad.exe）");
+  commands::Command command;
+  command.mutable_input()->set_type(commands::Input::SEND_KEY);
+  command.mutable_input()->mutable_key()->set_key_code('a');
+  session_->SendKey(&command);
+  EXPECT_EQ(command.output().notice(),
+            "覚えました：かのじょ → 彼女（notepad.exe）");
+  command.Clear();
+  command.mutable_input()->set_type(commands::Input::SEND_KEY);
+  command.mutable_input()->mutable_key()->set_key_code('i');
+  session_->SendKey(&command);
+  EXPECT_FALSE(command.output().has_notice());
+  // Not shown when the setting is off.
+  config::Config config = config_;
+  config.set_run_with_you_learn_notice(false);
+  session_->SetConfig(config);
+  prediction::SetLearnedNotice("覚えました：x");
+  command.Clear();
+  command.mutable_input()->set_type(commands::Input::SEND_KEY);
+  command.mutable_input()->mutable_key()->set_key_code('u');
+  session_->SendKey(&command);
+  EXPECT_FALSE(command.output().has_notice());
 }
 
 }  // namespace

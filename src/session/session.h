@@ -725,6 +725,29 @@ class Session {
   // follow the word that was just written.
   std::string just_committed_text_;
 
+  // sakiyomi stage 3: gray text after the typed text (inline completion).
+  // See session/inline_completion.h and SAKIYOMI.md.
+  struct InlineGhost {
+    std::string base_key;  // the reading the suffix was computed for
+    std::string suffix;    // the gray reading that follows base_key
+    bool blocked = false;  // Backspace removed it: none until the next commit
+    std::string shown;     // the gray text of the last output ("" = none)
+    commands::Output last_output;  // the last output with gray text
+  };
+  InlineGhost inline_ghost_;
+  bool InlineCompletionEnabled() const;
+  // Accept key / first Backspace while gray text is shown. True when handled.
+  bool MaybeHandleInlineCompletionKey(commands::Command* command);
+  // Adds the gray text to the output of a key or a timer command.
+  void DecorateInlineCompletion(commands::Command* command);
+  // Remembers the confident completion of a suggestion that was computed
+  // anyway for this keystroke (no extra prediction).
+  void NoteInlineCompletionSource(absl::string_view typed_key,
+                                  const commands::Output& suggestion_output);
+  bool SendKeyImpl(commands::Command* command);
+  void AttachLearnedNotice(commands::Command* command);
+  bool SendCommandImpl(commands::Command* command);
+
   // Commands like EditCancel should restore the original string used for
   // the reverse conversion without any modification.
   // Returns true if the |source_text| is committed to cancel reconversion.

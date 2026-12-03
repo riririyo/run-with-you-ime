@@ -143,6 +143,8 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   QCheckBox* rwy_my_info_ = nullptr;
   QCheckBox* rwy_number_format_ = nullptr;
   QCheckBox* rwy_typo_ = nullptr;
+  QCheckBox* rwy_inline_ = nullptr;
+  QComboBox* rwy_inline_accept_ = nullptr;
   QCheckBox* rwy_number_fullwidth_ = nullptr;
   QCheckBox* rwy_number_comma_ = nullptr;
   QLabel* rwy_number_learned_ = nullptr;

@@ -631,6 +631,11 @@ message Capability {
   // Session creation only: use ordinary conversion in dictionary editing
   // tools without modifying the user's global configuration.
   optional bool suppress_live_conversion = 2 [default = false];
+
+  // sakiyomi: the client can show gray inline-completion text
+  // (Preedit.Segment.is_inline_completion) and removes it itself when the
+  // composition is ended by the application.
+  optional bool inline_completion = 1001 [default = false];
 }
 
 // Next ID: 158
@@ -1421,6 +1426,12 @@ message Preedit {
     // do not support a dedicated appearance can safely ignore this field and
     // continue to render the segment according to |annotation|.
     optional bool is_pending_roman = 7 [default = false];
+
+    // sakiyomi: gray text after the typed text (inline completion). Not
+    // typed yet: the cursor stays before it, and the client must never
+    // leave it in the document. Sent only to clients that set
+    // Capability.inline_completion.
+    optional bool is_inline_completion = 8 [default = false];
   }
 
   // The position of the first segment whose annotation is 'HIGHLIGHT'. Not set
@@ -1618,6 +1629,14 @@ message Output {
     CONFIG_UPDATE_UNKNOWN = 3;
   }
   optional ConfigUpdateResult config_update_result = 35;
+
+  // sakiyomi: the gray text appended to the preedit (the same text as the
+  // trailing Preedit.Segment with is_inline_completion), so that the client
+  // can remove it when the application ends the composition.
+  optional string inline_completion = 1001;
+  // sakiyomi: a short notice to show for a moment without taking the focus,
+  // for example "覚えました：かのじょ → 彼女（slack.exe）".
+  optional string notice = 1002;
 
   reserved 19;  // Deprecated storage_entry
   reserved 20;  // Deprecated cloud_sync_status

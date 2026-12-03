@@ -60,6 +60,7 @@
 #include "protocol/commands.pb.h"
 #include "prediction/continuation_decoder.h"
 #include "prediction/personal_memory.h"
+#include "session/inline_completion.h"
 #include "request/conversion_request.h"
 #include "protocol/config.pb.h"
 #include "session/ime_context.h"
@@ -2180,6 +2181,13 @@ void Session::EnsureIMEIsOn() {
 }
 
 bool Session::SendCommand(commands::Command* command) {
+  const bool result = SendCommandImpl(command);
+  DecorateInlineCompletion(command);
+  AttachLearnedNotice(command);
+  return result;
+}
+
+bool Session::SendCommandImpl(commands::Command* command) {
   UpdateTime();
   UpdatePreferences(command);
   if (!command->input().has_command()) {
@@ -2525,6 +2533,17 @@ bool Session::TestSendKey(commands::Command* command) {
 }
 
 bool Session::SendKey(commands::Command* command) {
+  if (MaybeHandleInlineCompletionKey(command)) {
+    DecorateInlineCompletion(command);
+    return true;
+  }
+  const bool result = SendKeyImpl(command);
+  DecorateInlineCompletion(command);
+  AttachLearnedNotice(command);
+  return result;
+}
+
+bool Session::SendKeyImpl(commands::Command* command) {
   // A new physical key always invalidates a suspended macro, including a
   // reconversion continuation that has not reached the TSF callback yet.
   ++command_sequence_generation_;
@@ -10425,6 +10444,11 @@ bool Session::AttachLiveConversionSuggestionCandidateWindow(
     return false;
   }
 
+  // sakiyomi: the gray text uses this suggestion (computed anyway).
+  NoteInlineCompletionSource(
+      suggestion_context->composer().GetQueryForConversion(),
+      suggestion_output);
+
   live_conversion_suggestion_candidate_window_ =
       suggestion_output.candidate_window();
   live_conversion_suggestion_context_ = std::move(suggestion_context);
@@ -11990,6 +12014,159 @@ composer::Composer* Session::get_internal_composer_only_for_unittest() {
 }
 
 const ImeContext& Session::context() const { return *context_; }
+
+
+// sakiyomi stage 3: inline completion (gray text). Decisions:
+// - Shown only while there is uncommitted text (COMPOSITION, or live
+//   conversion), with the cursor at the end, never while a conversion /
+//   prediction candidate list is open, never after a commit.
+// - The gray text is a reading (kana) that follows the typed reading. It is
+//   appended after whatever the preedit shows (the live conversion result,
+//   a Zenz correction, plain kana) as a separate segment; the live
+//   conversion segments themselves are never changed.
+// - It comes from the suggestion that was computed anyway for the keystroke
+//   (the passive suggestion of live conversion, or the suggestion window);
+//   no extra prediction runs.
+// - Accept (Enter by default) types the gray reading as if it had been typed
+//   (same path as kana input), so live conversion converts it as usual.
+// - The first Backspace removes only the gray text; then none until the next
+//   commit.
+bool Session::InlineCompletionEnabled() const {
+  const config::Config& config = context_->GetConfig();
+  if (!config.run_with_you_continuation() ||
+      !config.run_with_you_inline_completion() ||
+      !context_->client_capability().inline_completion()) {
+    return false;
+  }
+  switch (context_->composer().GetInputFieldType()) {
+    case commands::Context::PASSWORD:
+    case commands::Context::NUMBER:
+    case commands::Context::TEL:
+      return false;
+    default:
+      break;
+  }
+  return !context_->client_context().non_prose_input_field();
+}
+
+void Session::NoteInlineCompletionSource(
+    absl::string_view typed_key, const commands::Output& suggestion_output) {
+  if (!InlineCompletionEnabled() || inline_ghost_.blocked) return;
+  const std::string suffix = session::PickInlineCompletion(
+      typed_key, session::InlineCandidatesFromOutput(suggestion_output));
+  if (!suffix.empty()) {
+    inline_ghost_.base_key = std::string(typed_key);
+    inline_ghost_.suffix = suffix;
+  }
+}
+
+bool Session::MaybeHandleInlineCompletionKey(commands::Command* command) {
+  if (inline_ghost_.shown.empty() || !command->input().has_key()) {
+    return false;
+  }
+  if (!InlineCompletionEnabled() ||
+      !(context_->state() &
+        (ImeContext::COMPOSITION | ImeContext::CONVERSION))) {
+    inline_ghost_.shown.clear();
+    return false;
+  }
+  const commands::KeyEvent& key = command->input().key();
+  if (session::IsPlainBackspace(key)) {
+    // Only the gray text goes; the typed text stays.
+    inline_ghost_.blocked = true;
+    commands::Output output = inline_ghost_.last_output;
+    session::StripInlineCompletion(&output);
+    output.clear_callback();
+    output.clear_result();
+    output.set_consumed(true);
+    *command->mutable_output() = std::move(output);
+    inline_ghost_.shown.clear();
+    return true;
+  }
+  if (!session::IsInlineAcceptKey(
+          key, context_->GetConfig().run_with_you_inline_accept_key())) {
+    return false;
+  }
+  // Type the gray reading, one character at a time, through the normal
+  // insertion path (as kana input would), so that live conversion, Zenz and
+  // the suggestion behave as for typed text.
+  const std::vector<std::string> chars =
+      Util::SplitStringToUtf8Chars(inline_ghost_.shown);
+  inline_ghost_.shown.clear();
+  inline_ghost_.base_key.clear();
+  inline_ghost_.suffix.clear();
+  UpdateTime();
+  UpdatePreferences(command);
+  commands::Command sub;
+  for (size_t i = 0; i < chars.size(); ++i) {
+    sub.Clear();
+    *sub.mutable_input() = command->input();
+    sub.mutable_input()->set_type(commands::Input::SEND_KEY);
+    commands::KeyEvent* sub_key = sub.mutable_input()->mutable_key();
+    sub_key->clear_special_key();
+    sub_key->clear_key_code();
+    sub_key->clear_modifiers();
+    sub_key->clear_modifier_keys();
+    sub_key->set_key_string(chars[i]);
+    // Only the last character needs a fresh suggestion.
+    sub.mutable_input()->set_request_suggestion(i + 1 == chars.size());
+    InsertCharacter(&sub);
+  }
+  *command->mutable_output() = sub.output();
+  command->mutable_output()->set_consumed(true);
+  return true;
+}
+
+void Session::DecorateInlineCompletion(commands::Command* command) {
+  commands::Output* output = command->mutable_output();
+  session::StripInlineCompletion(output);
+  // A commit or a cancel ends the sentence.
+  if (output->has_result() || context_->state() == ImeContext::PRECOMPOSITION ||
+      context_->state() == ImeContext::DIRECT) {
+    inline_ghost_ = InlineGhost();
+    return;
+  }
+  // An output without preedit (a status query, for example) does not change
+  // what is on screen.
+  if (!output->has_preedit()) return;
+  inline_ghost_.shown.clear();
+  if (!InlineCompletionEnabled() || inline_ghost_.blocked ||
+      !output->has_preedit()) {
+    return;
+  }
+  const bool typing =
+      context_->state() == ImeContext::COMPOSITION ||
+      (context_->state() == ImeContext::CONVERSION && live_conversion_active_);
+  if (!typing) return;
+  if (output->has_candidate_window() &&
+      output->candidate_window().category() != commands::SUGGESTION) {
+    return;  // The user is choosing from a candidate list.
+  }
+  if (context_->composer().GetCursor() != context_->composer().GetLength()) {
+    return;
+  }
+  const std::string key = context_->composer().GetQueryForConversion();
+  if (output->has_all_candidate_words()) {
+    NoteInlineCompletionSource(key, *output);
+  }
+  if (!session::IsKanaOnly(key)) return;  // unfinished romaji: wait
+  const std::string rest = session::RemainingInlineSuffix(
+      inline_ghost_.base_key, inline_ghost_.suffix, key);
+  if (rest.empty()) return;
+  session::AppendInlineCompletion(rest, output);
+  inline_ghost_.shown = rest;
+  inline_ghost_.last_output = *output;
+}
+
+// sakiyomi: a "覚えました" notice prepared while this command committed
+// (rewriter Finish) goes to the client, which shows it for a moment.
+void Session::AttachLearnedNotice(commands::Command* command) {
+  std::string notice = prediction::TakeLearnedNotice();
+  if (notice.empty() || !context_->GetConfig().run_with_you_learn_notice()) {
+    return;
+  }
+  command->mutable_output()->set_notice(std::move(notice));
+}
 
 }  // namespace session
 }  // namespace mozc

@@ -136,6 +136,7 @@ WindowManager::WindowManager()
       infolist_window_(std::make_unique<InfolistWindow>()),
       ruby_window_(std::make_unique<RubyWindow>()),
       conversion_status_window_(std::make_unique<ConversionStatusWindow>()),
+      notice_window_(std::make_unique<NoticeWindow>()),
       layout_manager_(std::make_unique<LayoutManager>()),
       send_command_interface_(nullptr),
       last_position_(kInvalidMousePosition),
@@ -169,6 +170,7 @@ void WindowManager::Initialize(HWND owner_window,
   infolist_window_->ShowWindow(SW_HIDE);
   ruby_window_->Initialize(owner_window);
   conversion_status_window_->Initialize(owner_window);
+  notice_window_->Initialize(owner_window);
 }
 
 void WindowManager::AsyncHideAllWindows() {
@@ -189,6 +191,7 @@ void WindowManager::AsyncQuitAllWindows() {
   infolist_window_->PostMessage(WM_CLOSE, 0, 0);
   ruby_window_->Destroy();
   conversion_status_window_->Destroy();
+  notice_window_->Destroy();
 }
 
 void WindowManager::DestroyAllWindows() {
@@ -206,6 +209,7 @@ void WindowManager::DestroyAllWindows() {
   }
   ruby_window_->Destroy();
   conversion_status_window_->Destroy();
+  notice_window_->Destroy();
 }
 
 void WindowManager::HideAllWindows() {
@@ -224,6 +228,10 @@ void WindowManager::HideAllWindows() {
 //   and candidate windows.
 void WindowManager::UpdateLayout(const commands::RendererCommand& command) {
   typedef mozc::commands::RendererCommand::ApplicationInfo ApplicationInfo;
+
+  // sakiyomi: the notice is shown once, whatever else is visible; it hides
+  // itself by timer.
+  notice_window_->OnUpdate(command, *layout_manager_);
 
   // Hide all UI elements if |command.visible()| is false.
   if (!command.visible()) {

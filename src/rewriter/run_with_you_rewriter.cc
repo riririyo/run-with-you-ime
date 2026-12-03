@@ -149,17 +149,8 @@ bool PutFirst(Segment* segment, const std::string& value) {
 }  // namespace
 
 namespace {
-std::mutex& NoticeMutex() {
-  static std::mutex* m = new std::mutex();
-  return *m;
-}
-std::string& PendingNotice() {
-  static std::string* n = new std::string();
-  return *n;
-}
 void SetNotice(const std::string& text) {
-  std::lock_guard<std::mutex> lock(NoticeMutex());
-  PendingNotice() = text;
+  prediction::SetLearnedNotice(text);
 }
 
 // ASCII digits of a segment key made only of digits (half or full width);
@@ -238,10 +229,7 @@ std::map<std::string, std::string>& NumberProposals() {
 
 // static
 std::string RunWithYouRewriter::TakeLearnedNotice() {
-  std::lock_guard<std::mutex> lock(NoticeMutex());
-  std::string out;
-  out.swap(PendingNotice());
-  return out;
+  return prediction::TakeLearnedNotice();
 }
 
 int RunWithYouRewriter::capability(const ConversionRequest& request) const {

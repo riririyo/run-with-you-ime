@@ -12,7 +12,7 @@ PATTERN = re.compile(
     r"(error[: ]|ERROR|FAILED|Failure|FAILURE|Expected|Which is|Value of|"
     r"Actual|undefined reference|unresolved external|fatal|No such file|"
     r"in passing argument|candidate|Check failed|SIG[A-Z]{3,}|terminate called|"
-    r"Aborted|\*\*\* |\[ RUN|Segmentation)"
+    r"Aborted|\*\*\* |Segmentation)"
 )
 NOISE = re.compile(r"deprecated|declared here|^\s*\|\s*\^?~*\s*$")
 CHUNK = 3500

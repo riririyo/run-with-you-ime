@@ -857,7 +857,13 @@ HRESULT UpdateComposition(TipTextService* text_service, ITfContext* context,
     const Preedit::Segment::Annotation& annotation = segment.annotation();
 
     TfGuidAtom attribute = TF_INVALID_GUIDATOM;
-    if (segment.is_pending_roman()) {
+    if (segment.is_inline_completion()) {
+      // sakiyomi: gray text that is not typed yet.
+      attribute = text_service->inline_completion_attribute();
+      if (attribute == TF_INVALID_GUIDATOM) {
+        return S_FALSE;
+      }
+    } else if (segment.is_pending_roman()) {
       attribute = text_service->pending_roman_attribute();
     } else if (output.zenz_live_correction_applied()) {
       attribute = text_service->zenz_live_correction_attribute();
@@ -1252,6 +1258,35 @@ HRESULT TipEditSessionImpl::OnCompositionTerminated(
   TipPrivateContext* private_context = text_service->GetPrivateContext(context);
   if (private_context != nullptr) {
     private_context->ClearCompositionWritingDirection();
+  }
+
+  // sakiyomi: gray inline-completion text was not typed. The application
+  // keeps the composition text when it ends the composition, so remove the
+  // gray tail here (only when the range really ends with it).
+  if (composition != nullptr && private_context != nullptr &&
+      private_context->last_output().has_inline_completion() &&
+      !private_context->last_output().inline_completion().empty()) {
+    const std::wstring ghost =
+        Utf8ToWide(private_context->last_output().inline_completion());
+    wil::com_ptr_nothrow<ITfRange> range;
+    if (SUCCEEDED(composition->GetRange(&range)) && range) {
+      std::wstring text;
+      TipRangeUtil::GetText(range.get(), write_cookie, &text);
+      if (text.size() >= ghost.size() &&
+          text.compare(text.size() - ghost.size(), ghost.size(), ghost) == 0) {
+        wil::com_ptr_nothrow<ITfRange> tail;
+        if (SUCCEEDED(range->Clone(&tail)) && tail) {
+          LONG shifted = 0;
+          if (SUCCEEDED(tail->Collapse(write_cookie, TF_ANCHOR_END)) &&
+              SUCCEEDED(tail->ShiftStart(write_cookie,
+                                         -static_cast<LONG>(ghost.size()),
+                                         &shifted, nullptr)) &&
+              shifted == -static_cast<LONG>(ghost.size())) {
+            tail->SetText(write_cookie, 0, L"", 0);
+          }
+        }
+      }
+    }
   }
 
   // Clear the display attributes first.

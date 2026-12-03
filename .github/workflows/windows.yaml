@@ -10,7 +10,9 @@ permissions:
 # Prevent previous workflows from running.
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  # A newer push waits for the running build instead of cancelling it (the
+  # build takes over an hour; cancelling hides its result).
+  cancel-in-progress: false
 
 jobs:
   prepare_daily_dictionary:

@@ -276,6 +276,23 @@ mozc_cc_library(
 )
 
 mozc_cc_library(
+    name = "notice_window",
+    srcs = ["notice_window.cc"],
+    hdrs = ["notice_window.h"],
+    tags = MOZC_TAGS.WIN_ONLY,
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [
+        ":win32_dpi_util",
+        ":win32_renderer_util",
+        "//base/win32:wide_char",
+        "//bazel/win32:gdi32",
+        "//bazel/win32:user32",
+        "//protocol:commands_cc_proto",
+        "//protocol:renderer_cc_proto",
+    ],
+)
+
+mozc_cc_library(
     name = "conversion_status_window",
     srcs = ["conversion_status_window.cc"],
     hdrs = ["conversion_status_window.h"],
@@ -359,6 +376,7 @@ mozc_cc_library(
         ":conversion_status_window",
         ":indicator_window",
         ":infolist_window",
+        ":notice_window",
         ":ruby_window",
         ":win32_dpi_util",
         ":win32_renderer_util",

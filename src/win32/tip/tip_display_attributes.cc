@@ -72,6 +72,8 @@ constexpr std::wstring_view kZenzLiveCorrectionDescription =
     L"TextService Display Attribute Zenz Live Correction";
 constexpr std::wstring_view kPendingRomanDescription =
     L"TextService Display Attribute Pending Roman";
+constexpr std::wstring_view kInlineCompletionDescription =
+    L"TextService Display Attribute Inline Completion";
 
 COLORREF RgbHexToColorRef(const uint32_t rgb) {
   const BYTE r = static_cast<BYTE>((rgb >> 16) & 0xff);
@@ -298,7 +300,21 @@ constexpr GUID kDisplayAttributePendingRoman = {
     0x461d,
     {0xa0, 0x53, 0x67, 0xc9, 0x71, 0xb4, 0xd6, 0xcc}};
 
+// {5B0A1E73-6C1D-4F0E-9A57-2E3C4B8D9F11}
+constexpr GUID kDisplayAttributeInlineCompletion = {
+    0x5b0a1e73,
+    0x6c1d,
+    0x4f0e,
+    {0x9a, 0x57, 0x2e, 0x3c, 0x4b, 0x8d, 0x9f, 0x11}};
+
 #else  // GOOGLE_JAPANESE_INPUT_BUILD
+
+// {C3E8F0A2-1B7D-4E5C-8F64-0D9A2B7C6E35}
+constexpr GUID kDisplayAttributeInlineCompletion = {
+    0xc3e8f0a2,
+    0x1b7d,
+    0x4e5c,
+    {0x8f, 0x64, 0x0d, 0x9a, 0x2b, 0x7c, 0x6e, 0x35}};
 
 // {84CA1E7E-3020-4D1C-8968-DDA372D1E067}
 constexpr GUID kDisplayAttributeInput = {
@@ -471,6 +487,35 @@ STDMETHODIMP TipDisplayAttributePendingRoman::GetAttributeInfo(
 
 const GUID& TipDisplayAttributePendingRoman::guid() {
   return kDisplayAttributePendingRoman;
+}
+
+namespace {
+// Gray text, no underline: it is not typed yet.
+TF_DISPLAYATTRIBUTE CreateInlineCompletionAttribute() {
+  TF_DISPLAYATTRIBUTE attr = kInputAttribute;
+  attr.crText = SystemColor(COLOR_GRAYTEXT);
+  attr.crBk = NoColor();
+  attr.lsStyle = TF_LS_NONE;
+  attr.fBoldLine = FALSE;
+  attr.crLine = NoColor();
+  attr.bAttr = TF_ATTR_INPUT;
+  ApplyGeckoDisplayCompatibilityBackground(&attr);
+  return attr;
+}
+}  // namespace
+
+TipDisplayAttributeInlineCompletion::TipDisplayAttributeInlineCompletion()
+    : TipDisplayAttribute(kDisplayAttributeInlineCompletion,
+                          CreateInlineCompletionAttribute(),
+                          kInlineCompletionDescription) {}
+
+STDMETHODIMP TipDisplayAttributeInlineCompletion::GetAttributeInfo(
+    TF_DISPLAYATTRIBUTE* absl_nullable attribute) {
+  return SaveToOutParam(CreateInlineCompletionAttribute(), attribute);
+}
+
+const GUID& TipDisplayAttributeInlineCompletion::guid() {
+  return kDisplayAttributeInlineCompletion;
 }
 
 }  // namespace tsf

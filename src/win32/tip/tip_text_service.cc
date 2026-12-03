@@ -475,6 +475,7 @@ class TipTextServiceImpl
         converted_attribute_(TF_INVALID_GUIDATOM),
         zenz_live_correction_attribute_(TF_INVALID_GUIDATOM),
         pending_roman_attribute_(TF_INVALID_GUIDATOM),
+        inline_completion_attribute_(TF_INVALID_GUIDATOM),
         thread_context_(nullptr),
         task_window_handle_(nullptr),
         theme_window_handle_(nullptr),
@@ -749,6 +750,9 @@ class TipTextServiceImpl
           MakeComPtr<TipDisplayAttributeZenzLiveCorrection>().detach();
     } else if (::IsEqualGUID(guid, TipDisplayAttributePendingRoman::guid())) {
       *attribute = MakeComPtr<TipDisplayAttributePendingRoman>().detach();
+    } else if (::IsEqualGUID(
+                   guid, TipDisplayAttributeInlineCompletion::guid())) {
+      *attribute = MakeComPtr<TipDisplayAttributeInlineCompletion>().detach();
     } else {
       *attribute = nullptr;
       return E_INVALIDARG;
@@ -1039,6 +1043,9 @@ class TipTextServiceImpl
   }
   TfGuidAtom pending_roman_attribute() const override {
     return pending_roman_attribute_;
+  }
+  TfGuidAtom inline_completion_attribute() const override {
+    return inline_completion_attribute_;
   }
   HWND renderer_callback_window_handle() const override {
     return renderer_callback_window_handle_;
@@ -1452,8 +1459,12 @@ class TipTextServiceImpl
     RETURN_IF_FAILED_HRESULT(category_->RegisterGUID(
         TipDisplayAttributeZenzLiveCorrection::guid(),
         &zenz_live_correction_attribute_));
-    return category_->RegisterGUID(TipDisplayAttributePendingRoman::guid(),
-                                   &pending_roman_attribute_);
+    RETURN_IF_FAILED_HRESULT(category_->RegisterGUID(
+        TipDisplayAttributePendingRoman::guid(), &pending_roman_attribute_));
+    // sakiyomi: gray inline completion. A failure only loses the gray color.
+    category_->RegisterGUID(TipDisplayAttributeInlineCompletion::guid(),
+                            &inline_completion_attribute_);
+    return S_OK;
   }
 
   HRESULT InitTaskWindow() {
@@ -1691,6 +1702,7 @@ class TipTextServiceImpl
   TfGuidAtom converted_attribute_;
   TfGuidAtom zenz_live_correction_attribute_;
   TfGuidAtom pending_roman_attribute_;
+  TfGuidAtom inline_completion_attribute_;
 
   // Used for LangBar integration.
   TipLangBar langbar_;

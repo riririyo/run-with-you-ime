@@ -1407,4 +1407,27 @@ std::vector<TypoSuggestion> SuggestTypos(const TypoRequest& request,
   return out;
 }
 
+namespace {
+std::mutex& LearnedNoticeMutex() {
+  static std::mutex* m = new std::mutex();
+  return *m;
+}
+std::string& LearnedNoticeText() {
+  static std::string* t = new std::string();
+  return *t;
+}
+}  // namespace
+
+void SetLearnedNotice(absl::string_view text) {
+  std::lock_guard<std::mutex> lock(LearnedNoticeMutex());
+  LearnedNoticeText().assign(text.data(), text.size());
+}
+
+std::string TakeLearnedNotice() {
+  std::lock_guard<std::mutex> lock(LearnedNoticeMutex());
+  std::string out;
+  out.swap(LearnedNoticeText());
+  return out;
+}
+
 }  // namespace mozc::prediction

@@ -93,6 +93,9 @@ void TipPrivateContext::EnsureInitialized() {
 
     Capability capability;
     capability.set_text_deletion(Capability::DELETE_PRECEDING_TEXT);
+    // sakiyomi: gray inline completion (removed by OnCompositionTerminated
+    // when the application ends the composition).
+    capability.set_inline_completion(true);
     state_->client_->set_client_capability(capability);
   }
 

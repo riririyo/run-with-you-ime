@@ -110,6 +110,17 @@ class TipDisplayAttributePendingRoman : public TipDisplayAttribute {
   static const GUID& guid();
 };
 
+// sakiyomi: gray inline-completion text after the typed text (not typed yet).
+class TipDisplayAttributeInlineCompletion : public TipDisplayAttribute {
+ public:
+  TipDisplayAttributeInlineCompletion();
+
+  STDMETHODIMP
+  GetAttributeInfo(TF_DISPLAYATTRIBUTE* absl_nullable attribute) override;
+
+  static const GUID& guid();
+};
+
 // Selects the visual presentation used for unresolved trailing romaji.
 // These setters are process-local and affect only the pending-romaji display
 // attribute.  The compatibility fallback intentionally avoids foreground and

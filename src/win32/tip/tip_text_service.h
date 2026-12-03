@@ -85,6 +85,10 @@ class TipTextService : public IUnknown {
   virtual TfGuidAtom pending_roman_attribute() const {
     return TF_INVALID_GUIDATOM;
   }
+  // sakiyomi: gray inline-completion text.
+  virtual TfGuidAtom inline_completion_attribute() const {
+    return TF_INVALID_GUIDATOM;
+  }
 
   // Returns the window handle of render callback window.
   // Returns nullptr if it is not available.
