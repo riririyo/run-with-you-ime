@@ -24,7 +24,7 @@ text that Mozc itself received.
 | Which application (exe name, browser tab title) -> tone, tone -> endings | `src/prediction/app_tone.{h,cc}`, `src/data/continuation/{app_tone_apps,app_tone_titles,tone_words}.inc`, user file `app_tone_user.tsv` |
 | Windows client: exe name, browser caption, InputScope (e-mail / URL / number / telephone) | `src/win32/tip/tip_application_info.{h,cc}`, `tip_surrounding_text.{h,cc}`, `tip_keyevent_handler.cc`; new `Context` fields `application_exe_name`, `foreground_window_title`, `non_prose_input_field` in `src/protocol/commands.proto` |
 | Hooks | `zero_query_decoder.cc` (adds up to 4 candidates after a commit), `predictor.cc` (`Finish` records the commit), `dictionary_predictor.cc` (up to 300 cost bonus for topic words while typing kana) |
-| Windows defaults | `src/session/session_handler.cc` (zero-query suggestion on), `src/data/keymap/{ms-ime,atok,kotoeri}.tsv` (`ZeroQuerySuggestion` Down / Tab = PredictAndConvert) |
+| Windows defaults | `src/session/session_handler.cc` (zero-query suggestion on), `src/data/keymap/{ms-ime,atok,kotoeri}.tsv` (`ZeroQuerySuggestion` Ctrl+1/2/3 = take the 1st/2nd/3rd) |
 | Display name "sakiyomi" (strings only) | `src/win32/tip/tip_resource.rc`, `src/win32/installer/installer_oss_64bit.wxs` |
 | Unit tests | `src/prediction/topic_memory_test.cc`, `src/prediction/continuation_decoder_test.cc` |
 | Level-up tool (your own AI chat history -> personal table) | `tools/run_with_you/levelup.py` |
@@ -203,26 +203,8 @@ milliseconds at most, but not "free": the typing boost runs on every prediction
 while kana is typed. Caching the topic row lookups per commit would be the next
 step if it ever feels slow.
 
-### Idea: gray text inside the input field (inline completion), not built
-Research: showing the top candidate in gray inside the field and accepting it
-with one key shortens eye movement (about 1.21 -> 0.8 per word in a simulation;
-small study). Where it would go, and why it was not built blind:
-- TSF has no "ghost text" API. The usual way is a composition (`ITfComposition`)
-  whose range holds the predicted text with a gray display attribute
-  (`src/win32/tip/tip_display_attributes.cc`, text attribute from
-  `commands::Preedit::Segment` in `src/protocol/commands.proto`; edit session in
-  `tip_edit_session_impl.cc`). The server would return the top continuation
-  candidate as a preedit segment of a new kind, and Tab (keymap
-  `ZeroQuerySuggestion`) would commit it.
-- Hard parts: (1) a composition with only predicted text exists without any key
-  being typed, so applications that treat a composition as "uncommitted" (undo
-  history, autosave, Enter handling, IME-unaware controls) can misbehave;
-  (2) when the user types a normal character the ghost must disappear without
-  touching the text, in every application; (3) the Mozc session has no
-  "precomposition with preedit" state, so `Session` / `ImeContext` need a new
-  state or a flag on `DoNothing`; (4) it must be testable only on real Windows
-  with several applications, which this CI cannot do. Therefore it is only a
-  note here; if it is built, it must be behind a setting that is off by default.
+### Gray text inside the input field (inline completion)
+Built in the fourth round, stage 3 (see below).
 
 ### Personal level-up
 ```
@@ -273,6 +255,31 @@ personal data. `--user-dictionary` also writes a Mozc dictionary import file
    Claude / ChatGPT / Gemini / Copilot = instruction; endings like "/ X" and
    Japanese spellings are included (`app_tone_titles.inc`). Keywords that start
    or end with a symbol are only boundary-checked on the other side.
+
+**Stage 1 follow-up (the real cause, found while checking stage 1).** The fix
+above was necessary but not enough: on Windows the request is a *desktop*
+request (no mixed conversion), and the desktop prediction path
+(`DictionaryPredictionAggregator::AggregateResultsForDesktop`) never called the
+zero-query decoder at all - only the mobile path did. So the continuation
+decoder was never reached on Windows, whatever was committed. Now:
+- `AggregateResultsForDesktop` returns only the continuation candidates when
+  nothing is typed and zero-query suggestion is on
+  (`ZeroQueryDecoder::DecodeContinuationOnly`; the mobile suffix / number /
+  weekday sources are not used on desktop, they would add "は", "の" noise),
+  `DictionaryPredictor` keeps the decoder's order, and `Predictor` puts these
+  first and fills the rest with the user history.
+- A live-conversion commit (`CommitStringDirectly`) never reaches the
+  converter's `Finish()`, so the topic memory and the chosen / ignored
+  counters were not updated for the user's main way of typing. The session
+  now calls `ContinuationDecoder::RecordDirectCommit` there (skipped when the
+  same text was recorded less than 3 s ago by a path that does both).
+- Proof in CI (Linux): `session/run_with_you_session_test.cc` runs the real
+  session + converter with a desktop request: a converted commit
+  ("サッカー" -> ボール / ゴール ...) and a direct live-conversion commit both
+  return a SUGGESTION candidate window; switched off, nothing.
+- Still only on a real PC: whether the TSF client draws the suggest window
+  when there is no composition (same drawing code as the normal suggest
+  window, position from the selection instead of the composition).
 
 Known problems of stage 1 (not verified on a real PC): whether the suggest
 window is drawn when there is no composition (the code path is the same one
@@ -369,19 +376,113 @@ Details worth knowing
 - Tests: `prediction/personal_memory_test.cc`, `rewriter/run_with_you_rewriter_test.cc`,
   `continuation_decoder_test.cc` (copied text), all in the Linux CI job.
 
+### Stage 3: gray text inside the input field (inline completion)
+Setting: "打っている途中に、続きを入力欄の中に灰色で先出しする" (default on),
+accept key: Enter (default) / Tab / → in the same tab. Field
+`run_with_you_inline_completion`, `run_with_you_inline_accept_key`.
+
+Rules (decided by the user) and where they are:
+- Only while there is uncommitted text; never after a commit, so a chat
+  application gets its Enter as before when nothing is being typed.
+- Accept key: the gray reading is typed for you (one kana at a time through
+  `Session::InsertCharacter`, as kana input would), so it becomes ordinary
+  uncommitted text and live conversion / Zenz treat it as typed text. A second
+  Enter commits as usual.
+- First Backspace: only the gray text goes (the typed text stays), and no
+  gray text appears again until the next commit.
+- Only when confident (`session/inline_completion.cc`,
+  `PickInlineCompletion`): at least 3 typed kana (2 when the completion is
+  from the user's own history), no unfinished romaji, a completion among the
+  first 3 suggestions, 2 to 10 kana of gray text, and when two suggestions
+  disagree on the next two kana nothing is shown (unless the first is from the
+  user's history).
+- No extra work per keystroke: the gray text is taken from the suggestion
+  that was computed anyway (the passive suggestion of live conversion is
+  built on a cloned context; `NoteInlineCompletionSource` reads its reading).
+  While the user keeps typing along the gray text it shrinks without any new
+  lookup (`RemainingInlineSuffix`).
+
+Live conversion (decision recorded here): the gray text is a separate
+trailing preedit segment (`Preedit.Segment.is_inline_completion`) added
+*after* whatever the preedit shows - the live conversion result, a Zenz
+correction or plain kana. The live conversion segments, their timing and the
+Zenz requests are never changed; the gray text is re-attached to the delayed
+live-conversion / Zenz outputs (timer commands) as long as the typed reading
+still matches. It is not shown while a conversion / prediction candidate list
+is open, when the cursor is not at the end, or for an explicit (Space)
+conversion. The gray text is kana; after accepting, live conversion converts
+it like typed text.
+
+Windows client (`src/win32/tip`):
+- The TIP announces `Capability.inline_completion`; other clients never get
+  gray text.
+- New display attribute `TipDisplayAttributeInlineCompletion` (system gray
+  text, no underline; registered like the others, enumerated as the 5th).
+- The cursor stays before the gray text (`Preedit.cursor` is unchanged).
+- When the application ends the composition itself (click elsewhere, focus
+  change), TSF keeps the composition text in the document; the TIP removes
+  the gray tail in `OnCompositionTerminated` (only if the range really ends
+  with it, `Output.inline_completion`).
+- The renderer windows (reading overlay, indicator) get the preedit without
+  the gray text.
+
+Hard parts / not verified on a real PC: how each application paints a
+foreground-only display attribute (some ignore TSF colors and would show the
+gray text in the normal color - Backspace still removes it); applications
+that read the composition string while it is shown (autocomplete boxes,
+IME-unaware controls) see the gray text as part of the composition; the
+`OnCompositionTerminated` cleanup is only compiled. Tests:
+`session/inline_completion_test.cc` (logic) and
+`InlineCompletionSessionTest` in `session/run_with_you_session_test.cc`
+(gray text after "きょうは", Enter takes it in without committing, Backspace
+removes only it, off by setting / without the client capability).
+
+### "覚えました" notice on screen
+`Output.notice` carries the text prepared during the command
+(`prediction::SetLearnedNotice` / `TakeLearnedNotice`, filled by the
+rewriter's `Finish`). The renderer shows it in `NoticeWindow`
+(`src/renderer/win32/notice_window.{h,cc}`: `WS_EX_NOACTIVATE |
+WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW`, never takes the focus, above the text
+line, hides itself after 1.5 s). The TIP clears the notice from its copy of
+the last output after the first renderer update, so it is shown once.
+Setting: "手直しを覚えたとき、短くお知らせする". Only compiled; the position comes
+from the composition target / selection.
+
+### Review of stages 1-3 (fourth round)
+- Typing path: per keystroke the additions are a few hash / string
+  operations (copy history change check in the TIP:
+  `GetClipboardSequenceNumber`; rewriter: per-app lookup; typo check: at most
+  244 bounded edit distances, only for 4-24 typed letters; gray text: a few
+  string comparisons). Files are re-read at most once a minute; learned files
+  are written at commit time at most once a minute.
+- Conversion results: the defaults of live conversion and Zenz (delay,
+  models, results) are unchanged. What can change the first candidate:
+  a per-application choice the user made twice, the number style (stage 2,
+  each switchable), never the typo suggestions (always after the first).
+- Personal data on disk: only in the Mozc user profile folder
+  (`SystemUtil::GetUserProfileDirectory()`): `continuation_learned.tsv`,
+  `continuation_suppress.tsv`, `app_conversion_memory.tsv`,
+  `number_style_learned.tsv`, `typo_learned.tsv`, `my_info.tsv`,
+  `copy_pins.tsv`, plus the files the user makes. The copy history and the
+  topics are RAM only; browser titles are never stored.
+- Fixed in the review: a copied text that looks like a password / key /
+  token (`LooksLikeSecret`) is never offered by itself after a commit (it
+  could otherwise appear in the candidate window on a shared screen); it is
+  still listed when the user types "こぴー".
+
 ## How to try it (Windows 10 1809 or later, x64)
 1. Download the `Mozc64_x64.msi` artifact of the latest "CI for Windows" run and
    install it (it replaces Mozkey: the product identifiers are unchanged on
    purpose; only the shown name is "sakiyomi").
 2. In Notepad, type "おざわけんじの" and convert to "小沢健二の", press Enter.
    The next candidates (アルバム, 音楽活動, 出演, シングル) should appear under
-   the cursor. Down or Tab selects, Enter commits.
+   the cursor. Ctrl+1 / Ctrl+2 / Ctrl+3 takes one; typing goes on as usual.
 3. Type "サッカー" and commit, then type "きのうは" ... the topic words
    (ボール, ゴール) can show up; 10 minutes later they are weaker, after 30
    minutes they are gone.
 4. Type "ぼ": "ボール" ranks a little higher right after a soccer commit.
 5. Tone: in Slack (or Outlook / Teams / Word) type and commit "明日の会議の件",
-   then press Down / Tab on the empty candidate list: polite endings such as
+   and look at the list that appears: polite endings such as
    "よろしくお願いいたします" and "につきまして" are on the list. Do the same
    in LINE or Discord: "だよ", "じゃん", "w" instead. In Claude / ChatGPT
    desktop: "教えて", "してください", "まとめて".
@@ -394,9 +495,11 @@ Details worth knowing
    browser) no continuation candidates appear.
 9. Switch off: in the sakiyomi settings (Dictionary tab) untick "確定した
    あとに、続きの言葉を先に出す" and apply: after a commit nothing is offered.
-10. Remove one candidate: after "小沢健二の" is committed, focus a candidate
-    with Down and press Ctrl+Delete: it is gone and does not come back
-    (`continuation_suppress.tsv` has it).
+10. Remove one candidate: since stage 1 the list after a commit has no
+    focused candidate (Down / Tab are not bound there), so Ctrl+Delete cannot
+    reach it from the keyboard any more. Put the word into
+    `continuation_suppress.tsv` (one word per line) instead. A keyboard way
+    is left for stage 4.
 11. One application off: `off<TAB>notepad.exe` in `app_tone_user.tsv`, wait a
     minute: Notepad shows no continuation candidates, other applications do.
 12. Show what was learned: `python3 -I tools/run_with_you/show_learned.py`.

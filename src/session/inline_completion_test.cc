@@ -93,6 +93,21 @@ TEST(InlineCompletionTest, OnlyTheFirstThreeSuggestionsAreLookedAt) {
             "");
 }
 
+TEST(InlineCompletionTest, DictionaryCompletionMustBeNearTheTop) {
+  // Third place, or second after something else than the typed reading.
+  EXPECT_EQ(PickInlineCompletion("きょうは", {C("きょうは"), C("きょうわ"),
+                                              C("きょうはいいてんき")}),
+            "");
+  EXPECT_EQ(PickInlineCompletion("きょうは",
+                                 {C("きょうわ"), C("きょうはいいてんき")}),
+            "");
+  // The user's own phrase is found anywhere in the first three.
+  EXPECT_EQ(PickInlineCompletion("きょうは",
+                                 {C("きょうは"), C("きょうはいぼうれい"),
+                                  C("きょうはいいてんき", true)}),
+            "いいてんき");
+}
+
 TEST(InlineCompletionTest, RemainingSuffixFollowsTyping) {
   EXPECT_EQ(RemainingInlineSuffix("よろしくおね", "がいします", "よろしくおね"),
             "がいします");

@@ -77,48 +77,71 @@ bool IsKanaOnly(absl::string_view text) {
   return true;
 }
 
+namespace {
+bool IsCompletionOf(const InlineCompletionCandidate& c,
+                    absl::string_view typed_key) {
+  return c.key.size() > typed_key.size() && absl::StartsWith(c.key, typed_key);
+}
+
+std::string SuffixIfShort(const InlineCompletionCandidate& c,
+                          absl::string_view typed_key) {
+  const absl::string_view suffix =
+      absl::string_view(c.key).substr(typed_key.size());
+  const size_t suffix_chars = Util::CharsLen(suffix);
+  if (suffix_chars < kInlineMinSuffixChars ||
+      suffix_chars > kInlineMaxSuffixChars || !IsKanaOnly(suffix)) {
+    return "";
+  }
+  return std::string(suffix);
+}
+}  // namespace
+
 std::string PickInlineCompletion(
     absl::string_view typed_key,
     const std::vector<InlineCompletionCandidate>& candidates) {
   if (!IsKanaOnly(typed_key)) return "";
   const size_t typed_chars = Util::CharsLen(typed_key);
   if (typed_chars < kInlineMinTypedCharsForHistory) return "";
-
-  const InlineCompletionCandidate* first = nullptr;
-  const InlineCompletionCandidate* second = nullptr;
   const size_t looked_at =
       candidates.size() < kInlineLookedAtCandidates ? candidates.size()
                                                     : kInlineLookedAtCandidates;
+
+  // 1. The user's own phrase (user history) among the first suggestions.
   for (size_t i = 0; i < looked_at; ++i) {
     const InlineCompletionCandidate& c = candidates[i];
-    if (c.key.size() <= typed_key.size() ||
-        !absl::StartsWith(c.key, typed_key)) {
-      continue;
-    }
-    if (first == nullptr) {
-      first = &c;
-    } else if (second == nullptr && c.key != first->key) {
-      second = &c;
+    if (c.user_history && IsCompletionOf(c, typed_key)) {
+      return SuffixIfShort(c, typed_key);
     }
   }
-  if (first == nullptr) return "";
-  if (!first->user_history && typed_chars < kInlineMinTypedChars) return "";
 
-  const absl::string_view suffix =
-      absl::string_view(first->key).substr(typed_key.size());
-  const size_t suffix_chars = Util::CharsLen(suffix);
-  if (suffix_chars < kInlineMinSuffixChars ||
-      suffix_chars > kInlineMaxSuffixChars || !IsKanaOnly(suffix)) {
-    return "";
+  // 2. A dictionary completion: only when it is the first suggestion, or the
+  //    second right after the typed reading itself, and every other
+  //    completion among the first suggestions agrees on the next two kana.
+  if (typed_chars < kInlineMinTypedChars) return "";
+  size_t index = looked_at;
+  for (size_t i = 0; i < looked_at; ++i) {
+    if (IsCompletionOf(candidates[i], typed_key)) {
+      index = i;
+      break;
+    }
   }
-  if (second != nullptr && !first->user_history) {
-    const absl::string_view other =
-        absl::string_view(second->key).substr(typed_key.size());
-    if (Util::Utf8SubString(suffix, 0, 2) != Util::Utf8SubString(other, 0, 2)) {
+  if (index == looked_at) return "";
+  if (index == 1 && candidates[0].key != typed_key) return "";
+  if (index > 1) return "";
+  const InlineCompletionCandidate& first = candidates[index];
+  const std::string suffix = SuffixIfShort(first, typed_key);
+  if (suffix.empty()) return "";
+  for (size_t i = index + 1; i < looked_at; ++i) {
+    const InlineCompletionCandidate& other = candidates[i];
+    if (!IsCompletionOf(other, typed_key) || other.key == first.key) continue;
+    const absl::string_view other_suffix =
+        absl::string_view(other.key).substr(typed_key.size());
+    if (Util::Utf8SubString(suffix, 0, 2) !=
+        Util::Utf8SubString(other_suffix, 0, 2)) {
       return "";  // The suggestions do not agree: not confident.
     }
   }
-  return std::string(suffix);
+  return suffix;
 }
 
 std::vector<InlineCompletionCandidate> InlineCandidatesFromOutput(

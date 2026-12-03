@@ -79,6 +79,12 @@ std::string Dump(const commands::Output& output) {
       out += c.value() + "|";
     }
   }
+  out += " words=";
+  for (const auto& w : output.all_candidate_words().candidates()) {
+    out += w.key() + "/" + w.value();
+    for (const int a : w.attributes()) out += "#" + std::to_string(a);
+    out += "|";
+  }
   return out;
 }
 
@@ -228,8 +234,9 @@ TEST_F(InlineCompletionSessionTest, GrayTextAcceptAndBackspace) {
   commands::Command command;
   SendChars("kyouha", &command);
   ASSERT_TRUE(command.output().has_preedit()) << Dump(command.output());
+  // The user's own phrase is preferred.
   ASSERT_EQ(command.output().inline_completion(), "いいてんき")
-      << Preedit(command.output(), true);
+      << Preedit(command.output(), true) << " " << Dump(command.output());
   EXPECT_EQ(Preedit(command.output(), false), "きょうは");
   EXPECT_EQ(command.output().preedit().cursor(), 4);  // before the gray text
 

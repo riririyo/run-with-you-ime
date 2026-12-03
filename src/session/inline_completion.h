@@ -62,14 +62,13 @@ inline constexpr size_t kInlineMaxSuffixChars = 10;
 inline constexpr size_t kInlineLookedAtCandidates = 3;
 
 // The reading that would follow `typed_key` (the gray text), or "" when the
-// suggestions are not confident enough:
-// - the typed reading is long enough and is kana only (no pending romaji),
-// - one of the first suggestions is a completion (its reading starts with the
-//   typed reading and is longer), the first such one is used,
-// - the rest is 2 to 10 kana characters,
-// - when two of the first suggestions are completions that disagree on the
-//   next two characters, nothing is shown unless the first one comes from
-//   the user's own history.
+// suggestions are not confident enough. Only the first 3 suggestions are
+// looked at, the typed reading must be kana only (no unfinished romaji) and
+// the gray text 2 to 10 kana.
+// 1. A completion from the user's own history wins (from 2 typed kana).
+// 2. Otherwise a dictionary completion, from 3 typed kana, only when it is
+//    the first suggestion (or the second right after the typed reading
+//    itself) and no other completion disagrees on the next two kana.
 std::string PickInlineCompletion(
     absl::string_view typed_key,
     const std::vector<InlineCompletionCandidate>& candidates);
