@@ -50,6 +50,7 @@
 #include "prediction/app_tone.h"
 #include "prediction/continuation_data.h"
 #include "prediction/continuation_user.h"
+#include "prediction/personal_memory.h"
 #include "prediction/result.h"
 #include "prediction/topic_memory.h"
 #include "prediction/zero_query_decoder.h"
@@ -938,6 +939,43 @@ TEST_F(ContinuationDecoderTest, OwnWordsComeBeforeCommonWords) {
   ASSERT_TRUE(Has(mixed, "ツアー"));
   // ... but it is the user's own word, so it ranks higher.
   EXPECT_LT(IndexOf(mixed, "自作の語"), IndexOf(mixed, "ツアー"));
+}
+
+TEST_F(ContinuationDecoderTest, JustCopiedTextIsOfferedAFewTimes) {
+  CopyHistory::SetPersistenceEnabled(false);
+  CopyHistory::Global().Clear();
+  CopyHistory::Global().SetCapacity(20);
+  ContinuationDecoder::ResetCopiedTextCounter();
+  CopyHistory::Global().Add("https://example.com/doc", 1000);
+  // Fresh (within a minute): offered, at most 3 times.
+  EXPECT_EQ(ContinuationDecoder::CopiedTextSuggestion("会議の", 1010, {}),
+            "https://example.com/doc");
+  EXPECT_EQ(ContinuationDecoder::CopiedTextSuggestion("会議の", 1011, {}),
+            "https://example.com/doc");
+  EXPECT_EQ(ContinuationDecoder::CopiedTextSuggestion("会議の", 1012, {}),
+            "https://example.com/doc");
+  EXPECT_EQ(ContinuationDecoder::CopiedTextSuggestion("会議の", 1013, {}), "");
+  // Not when the text is already before the cursor.
+  ContinuationDecoder::ResetCopiedTextCounter();
+  EXPECT_EQ(ContinuationDecoder::CopiedTextSuggestion(
+                "see https://example.com/doc ", 1010, {}),
+            "");
+  // Older than a minute: only with a matching topic; after ten minutes never.
+  EXPECT_EQ(ContinuationDecoder::CopiedTextSuggestion("会議の", 1300, {}), "");
+  EXPECT_EQ(ContinuationDecoder::CopiedTextSuggestion("会議の", 1300,
+                                                      {"example"}),
+            "https://example.com/doc");
+  EXPECT_EQ(ContinuationDecoder::CopiedTextSuggestion("会議の", 1700,
+                                                      {"example"}),
+            "");
+  // Long or multi-line texts are not offered.
+  CopyHistory::Global().Clear();
+  ContinuationDecoder::ResetCopiedTextCounter();
+  CopyHistory::Global().Add(std::string(80, 'a'), 2000);
+  EXPECT_EQ(ContinuationDecoder::CopiedTextSuggestion("x", 2001, {}), "");
+  CopyHistory::Global().Add("a\nb", 2002);
+  EXPECT_EQ(ContinuationDecoder::CopiedTextSuggestion("x", 2003, {}), "");
+  CopyHistory::Global().Clear();
 }
 
 TEST_F(ContinuationDecoderTest, SwitchedOffGivesPlainBehavior) {

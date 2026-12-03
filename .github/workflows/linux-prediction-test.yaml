@@ -43,6 +43,8 @@ jobs:
             //prediction:topic_memory_test \
             //prediction:continuation_decoder_test \
             //prediction:continuation_bench_test \
+            //prediction:personal_memory_test \
+            //rewriter:run_with_you_rewriter_test \
             //prediction:zero_query_decoder_test \
             //prediction:dictionary_predictor_test \
             //prediction:predictor_test

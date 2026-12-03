@@ -1054,6 +1054,35 @@ mozc_cc_library(
 )
 
 mozc_cc_library(
+    name = "personal_memory",
+    srcs = [
+        "personal_memory.cc",
+        "//data/continuation:english_words.inc",
+        "//data/continuation:typo_words.inc",
+    ],
+    hdrs = ["personal_memory.h"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//base:clock",
+        "//base:file_util",
+        "//base:system_util",
+        "//base:util",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/time",
+    ],
+)
+
+mozc_cc_test(
+    name = "personal_memory_test",
+    size = "small",
+    srcs = ["personal_memory_test.cc"],
+    deps = [
+        ":personal_memory",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_library(
     name = "continuation_decoder",
     srcs = ["continuation_decoder.cc"],
     hdrs = ["continuation_decoder.h"],
@@ -1062,6 +1091,7 @@ mozc_cc_library(
         ":app_tone",
         ":continuation_data",
         ":continuation_user",
+        ":personal_memory",
         ":result",
         ":topic_memory",
         "//base:clock",
@@ -1088,6 +1118,7 @@ mozc_cc_test(
         ":continuation_data",
         ":continuation_decoder",
         ":continuation_user",
+        ":personal_memory",
         ":result",
         ":topic_memory",
         ":zero_query_decoder",

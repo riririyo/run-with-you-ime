@@ -1593,6 +1593,46 @@ mozc_cc_test(
 )
 
 mozc_cc_library(
+    name = "run_with_you_rewriter",
+    srcs = ["run_with_you_rewriter.cc"],
+    hdrs = ["run_with_you_rewriter.h"],
+    deps = [
+        ":rewriter_interface",
+        "//base:clock",
+        "//converter:attribute",
+        "//converter:segments",
+        "//prediction:app_tone",
+        "//prediction:personal_memory",
+        "//prediction:topic_memory",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/time",
+    ],
+)
+
+mozc_cc_test(
+    name = "run_with_you_rewriter_test",
+    size = "small",
+    srcs = ["run_with_you_rewriter_test.cc"],
+    deps = [
+        ":run_with_you_rewriter",
+        "//base:system_util",
+        "//base/file:temp_dir",
+        "//composer",
+        "//converter:attribute",
+        "//converter:segments",
+        "//prediction:personal_memory",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//request:conversion_request",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+    ],
+)
+
+mozc_cc_library(
     name = "rewriter",
     srcs = [
         "rewriter.cc",
@@ -1622,6 +1662,7 @@ mozc_cc_library(
         ":merger_rewriter",
         ":number_rewriter",
         ":remove_redundant_candidate_rewriter",
+        ":run_with_you_rewriter",
         ":single_kanji_rewriter",
         ":small_letter_rewriter",
         ":symbol_rewriter",

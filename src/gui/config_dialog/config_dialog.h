@@ -39,6 +39,9 @@
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QPlainTextEdit;
+class QSpinBox;
+class QTableWidget;
 class QVBoxLayout;
 #include <map>
 #include <memory>
@@ -124,6 +127,9 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   void UpdateDependentControls();
   void RecordCurrentStateAsApplied();
   bool IsModified() const;
+  // Run with you: my_info.tsv and copy_pins.tsv in the user profile folder.
+  void LoadRunWithYouFiles();
+  void SaveRunWithYouFiles() const;
 
   QWidget* conversion_status_preview_ = nullptr;
   // The settings-only controls are added to the existing Dictionary tab.
@@ -131,6 +137,18 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   QLabel* external_dictionary_summary_ = nullptr;
   // Run with you: continuation candidates on/off and the first category.
   QCheckBox* run_with_you_enabled_ = nullptr;
+  QCheckBox* rwy_app_learning_ = nullptr;
+  QCheckBox* rwy_english_ = nullptr;
+  QCheckBox* rwy_learn_notice_ = nullptr;
+  QCheckBox* rwy_my_info_ = nullptr;
+  QCheckBox* rwy_number_format_ = nullptr;
+  QCheckBox* rwy_typo_ = nullptr;
+  QCheckBox* rwy_number_fullwidth_ = nullptr;
+  QCheckBox* rwy_number_comma_ = nullptr;
+  QLabel* rwy_number_learned_ = nullptr;
+  QSpinBox* rwy_copy_size_ = nullptr;
+  QTableWidget* my_info_table_ = nullptr;
+  QPlainTextEdit* copy_pins_edit_ = nullptr;
   QWidget* rwy_page_ = nullptr;
   QVBoxLayout* rwy_page_layout_ = nullptr;
   std::vector<config::Config::ExternalDictionarySourceOptions>

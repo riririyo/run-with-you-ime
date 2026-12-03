@@ -565,6 +565,12 @@ message Context {
   optional string application_exe_name = 1005;
   optional string foreground_window_title = 1006;
   optional bool non_prose_input_field = 1007 [default = false];
+  // Run with you: the text that was copied to the clipboard since this
+  // process last looked (at most 500 characters, never from a password field,
+  // never when the copying application marked it as excluded from history).
+  // Sent once per change by the Windows client. Kept in RAM only (copy
+  // history), unless the user pins it.
+  optional string clipboard_text = 1008;
 
   // If this is true, suggestion feature is disabled regardless the
   // configuration.  If this is false, suggestion feature is followed

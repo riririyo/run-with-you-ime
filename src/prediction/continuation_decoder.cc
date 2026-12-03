@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <mutex>  // NOLINT
 #include <string>
 #include <unordered_map>
@@ -52,6 +53,7 @@
 #include "prediction/app_tone.h"
 #include "prediction/continuation_data.h"
 #include "prediction/continuation_user.h"
+#include "prediction/personal_memory.h"
 #include "prediction/result.h"
 #include "prediction/topic_memory.h"
 #include "protocol/commands.pb.h"
@@ -421,7 +423,83 @@ std::vector<Result> ContinuationDecoder::Decode(
     results.push_back(std::move(result));
     wcost += kWcostStep;
   }
+  // Copy history: what was copied a moment ago.
+  if (request.config().run_with_you_copy_history_size() > 0) {
+    CopyHistory::Global().SetCapacity(
+        request.config().run_with_you_copy_history_size());
+    CopyHistory::MaybeLoadFile();
+    std::vector<std::string> topic_words;
+    // Only look at the topic when something was copied a moment ago.
+    if (!CopyHistory::Global().RecentItem(now, 600).empty()) {
+      for (const auto& [word, weight] :
+           memory_->Topics(now, 12, context.app)) {
+        topic_words.push_back(word);
+      }
+    }
+    const std::string copied = CopiedTextSuggestion(history, now, topic_words);
+    if (!copied.empty()) {
+      Result result;
+      result.SetTypesAndTokenAttributes(SUFFIX, Token::NONE);
+      result.attributes |= converter::Attribute::DISABLE_RESCORING;
+      result.key = copied;
+      result.value = copied;
+      result.wcost = wcost;
+      result.lid = 0;
+      result.rid = 0;
+      results.push_back(std::move(result));
+    }
+  }
   return results;
+}
+
+namespace {
+std::mutex& CopiedCounterMutex() {
+  static std::mutex* m = new std::mutex();
+  return *m;
+}
+std::map<std::string, int>& CopiedCounter() {
+  static std::map<std::string, int>* c = new std::map<std::string, int>();
+  return *c;
+}
+}  // namespace
+
+// static
+void ContinuationDecoder::ResetCopiedTextCounter() {
+  std::lock_guard<std::mutex> lock(CopiedCounterMutex());
+  CopiedCounter().clear();
+}
+
+// static
+std::string ContinuationDecoder::CopiedTextSuggestion(
+    absl::string_view history, int64_t now_seconds,
+    const std::vector<std::string>& topic_words) {
+  constexpr int64_t kFreshSeconds = 60;
+  constexpr int64_t kTopicSeconds = 10 * 60;
+  constexpr int kMaxShown = 3;
+  constexpr size_t kMaxChars = 60;
+  const std::string copied =
+      CopyHistory::Global().RecentItem(now_seconds, kTopicSeconds);
+  if (copied.empty() || Util::CharsLen(copied) > kMaxChars) return "";
+  if (copied.find('\n') != std::string::npos) return "";
+  if (!history.empty() && history.find(copied) != absl::string_view::npos) {
+    return "";
+  }
+  const bool fresh =
+      CopyHistory::Global().RecentItem(now_seconds, kFreshSeconds) == copied;
+  bool on_topic = false;
+  for (const std::string& word : topic_words) {
+    if (!word.empty() && copied.find(word) != std::string::npos) {
+      on_topic = true;
+      break;
+    }
+  }
+  if (!fresh && !on_topic) return "";
+  std::lock_guard<std::mutex> lock(CopiedCounterMutex());
+  int& shown = CopiedCounter()[copied];
+  if (shown >= kMaxShown) return "";
+  ++shown;
+  if (CopiedCounter().size() > 100) CopiedCounter().clear();
+  return copied;
 }
 
 void ContinuationDecoder::RecordCommit(

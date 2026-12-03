@@ -69,6 +69,13 @@ class AppTone {
   static Tone Resolve(absl::string_view exe_name,
                       absl::string_view window_title);
 
+  // The key under which per-application learning is stored: the normalized
+  // executable name, plus "#<keyword>" for a web browser whose tab title names
+  // a well-known site ("chrome.exe#slack"). The title is only compared, never
+  // stored. `window_title` may be empty.
+  static std::string AppKey(absl::string_view exe_name,
+                            absl::string_view window_title);
+
   // Endings that fit `tone`, best first: (word, score 1..99). `closed` is
   // true when the text before the cursor ends a sentence. Built-in rows plus
   // the user's "word" rows.

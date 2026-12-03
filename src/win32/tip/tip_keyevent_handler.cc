@@ -36,12 +36,15 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "base/win32/wide_char.h"
 #include "client/client_interface.h"
+#include "config/config_handler.h"
 #include "protocol/commands.pb.h"
+#include "protocol/config.pb.h"
 #include "win32/base/conversion_mode_util.h"
 #include "win32/base/deleter.h"
 #include "win32/base/input_state.h"
@@ -423,6 +426,19 @@ void FillMozcContextForOnKey(
   if (generic_info->is_password_input_scope) {
     mozc_context->set_input_field_type(Context::PASSWORD);
     return;
+  }
+
+  // Run with you: the copy history. Not in private fields, only when the
+  // user keeps a copy history (the setting), and once per change.
+  if (!generic_info->is_private_input_scope) {
+    const config::Config& rwy_config = *config::ConfigHandler::GetSharedConfig();
+    if (rwy_config.run_with_you_continuation() &&
+        rwy_config.run_with_you_copy_history_size() > 0) {
+      std::string clipboard_text;
+      if (ReadClipboardTextIfChanged(&clipboard_text)) {
+        mozc_context->set_clipboard_text(std::move(clipboard_text));
+      }
+    }
   }
 
   std::string generic_preceding;

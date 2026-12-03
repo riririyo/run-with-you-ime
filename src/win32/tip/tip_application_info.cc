@@ -73,6 +73,64 @@ const std::string& CurrentExeName() {
 
 }  // namespace
 
+bool ReadClipboardTextIfChanged(std::string* utf8) {
+  static DWORD last_sequence = 0;
+  const DWORD sequence = ::GetClipboardSequenceNumber();
+  if (sequence == 0 || sequence == last_sequence) return false;
+  // Do not retry the same clipboard content, whatever happens below.
+  last_sequence = sequence;
+
+  static const UINT kExcludeFormat = ::RegisterClipboardFormatW(
+      L"ExcludeClipboardContentFromMonitorProcessing");
+  static const UINT kHistoryFormat =
+      ::RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+  if (!::IsClipboardFormatAvailable(CF_UNICODETEXT)) return false;
+  if (kExcludeFormat != 0 && ::IsClipboardFormatAvailable(kExcludeFormat)) {
+    return false;
+  }
+  // The format exists only when the copying application sets it; a value of 0
+  // means "do not keep in history".
+  const bool has_history_flag =
+      kHistoryFormat != 0 && ::IsClipboardFormatAvailable(kHistoryFormat);
+
+  // Never wait for another process that holds the clipboard.
+  if (!::OpenClipboard(nullptr)) return false;
+  bool ok = false;
+  do {
+    if (has_history_flag) {
+      HANDLE flag = ::GetClipboardData(kHistoryFormat);
+      if (flag != nullptr) {
+        const void* data = ::GlobalLock(flag);
+        if (data != nullptr) {
+          const bool allowed = ::GlobalSize(flag) < sizeof(DWORD) ||
+                               *static_cast<const DWORD*>(data) != 0;
+          ::GlobalUnlock(flag);
+          if (!allowed) break;
+        }
+      }
+    }
+    HANDLE handle = ::GetClipboardData(CF_UNICODETEXT);
+    if (handle == nullptr) break;
+    const wchar_t* text = static_cast<const wchar_t*>(::GlobalLock(handle));
+    if (text == nullptr) break;
+    const size_t bytes = ::GlobalSize(handle);
+    size_t length = 0;
+    const size_t max_length = bytes / sizeof(wchar_t);
+    while (length < max_length && text[length] != L'\0') ++length;
+    std::wstring_view view(text, length);
+    if (view.size() > kMaxClipboardUnits) {
+      // Too long to be a snippet worth keeping.
+      ::GlobalUnlock(handle);
+      break;
+    }
+    *utf8 = WideToUtf8(view);
+    ::GlobalUnlock(handle);
+    ok = !utf8->empty();
+  } while (false);
+  ::CloseClipboard();
+  return ok;
+}
+
 bool IsBrowserExeName(std::string_view exe_name) {
   const size_t slash = exe_name.find_last_of("\\/");
   if (slash != std::string_view::npos) {

@@ -42,6 +42,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
 #include "base/clock.h"
@@ -312,6 +313,38 @@ size_t AppTone::SetUserData(absl::string_view tsv) {
   user.off = std::move(off);
   user.size = count;
   return count;
+}
+
+// static
+std::string AppTone::AppKey(absl::string_view exe_name,
+                            absl::string_view window_title) {
+  const std::string exe = NormalizeExeName(exe_name);
+  if (exe.empty() || window_title.empty()) return exe;
+  // Only browsers send a title; an application with its own row needs none.
+  for (const KeyTone& row : kApps) {
+    if (exe == row.key) return exe;
+  }
+  const std::string title = AsciiLower(window_title);
+  for (const KeyTone& row : kTitles) {
+    if (TitleHasKeyword(title, row.key)) {
+      // Letters and digits only, so that the key never carries text of the
+      // title that is not part of the built-in table.
+      std::string site;
+      const absl::string_view keyword(row.key);
+      if (keyword == "/ x" || keyword == "on x:" || keyword == "x.com" ||
+          keyword == "twitter" || keyword == "ツイッター") {
+        return absl::StrCat(exe, "#x");
+      }
+      for (char c : std::string(keyword)) {
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            static_cast<unsigned char>(c) >= 0x80) {
+          site += c;
+        }
+      }
+      if (!site.empty()) return absl::StrCat(exe, "#", site);
+    }
+  }
+  return exe;
 }
 
 // static

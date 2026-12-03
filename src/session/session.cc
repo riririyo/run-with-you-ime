@@ -58,6 +58,7 @@
 #include "engine/engine_interface.h"
 #include "engine/pinned_candidate_store.h"
 #include "protocol/commands.pb.h"
+#include "prediction/personal_memory.h"
 #include "protocol/config.pb.h"
 #include "session/ime_context.h"
 #include "session/key_event_transformer.h"
@@ -2366,9 +2367,31 @@ bool Session::SendCommand(commands::Command* command) {
   return result;
 }
 
+namespace {
+// Run with you: the Windows client sends the text that was copied to the
+// clipboard once per change (never from a password field). It goes to the copy
+// history in RAM (pinned items are saved by the user's choice only).
+void IngestClipboardText(const commands::Input& input,
+                         const config::Config& config) {
+  if (!input.has_context() || !input.context().has_clipboard_text()) return;
+  const commands::Context& context = input.context();
+  if (!config.run_with_you_continuation() ||
+      config.run_with_you_copy_history_size() == 0 || config.incognito_mode() ||
+      context.is_private_input() ||
+      context.input_field_type() == commands::Context::PASSWORD) {
+    return;
+  }
+  prediction::CopyHistory& history = prediction::CopyHistory::Global();
+  history.SetCapacity(config.run_with_you_copy_history_size());
+  history.Add(context.clipboard_text(),
+              absl::ToUnixSeconds(Clock::GetAbslTime()));
+}
+}  // namespace
+
 bool Session::TestSendKey(commands::Command* command) {
   UpdateTime();
   UpdatePreferences(command);
+  IngestClipboardText(command->input(), context_->GetConfig());
   TransformInput(command->mutable_input());
 
   if (context_->state() == ImeContext::NONE) {
@@ -2508,6 +2531,7 @@ bool Session::SendKey(commands::Command* command) {
   command_sequence_waits_for_reconversion_ = false;
   UpdateTime();
   UpdatePreferences(command);
+  IngestClipboardText(command->input(), context_->GetConfig());
   TransformInput(command->mutable_input());
   // To support indirect IME on/off by using KeyEvent::activated, use effective
   // state instead of directly using context_->state().

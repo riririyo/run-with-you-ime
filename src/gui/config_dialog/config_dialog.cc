@@ -62,6 +62,8 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QItemSelectionModel>
+#include <cstdlib>
+
 #include <QLabel>
 #include <QLocale>
 #include <QPainter>
@@ -706,6 +708,138 @@ ConfigDialog::ConfigDialog()
   reset_row->addStretch(1);
   rwy_layout->addLayout(reset_row);
   rwy_page_layout->addWidget(rwy_controls);
+
+  // Helpers (each can be switched off).
+  auto* helpers_header = new QLabel(QStringLiteral("そのほかの機能"), rwy_page);
+  rwy_page_layout->addWidget(helpers_header);
+  auto* helpers = new QFrame(rwy_page);
+  auto* helpers_layout = new QVBoxLayout(helpers);
+  helpers_layout->setContentsMargins(12, 4, 12, 4);
+  rwy_app_learning_ = new QCheckBox(
+      QStringLiteral("アプリごとに、選んだ変換を覚えて先に出す（例：Slackでは伊藤、Discordでは伊東）"),
+      helpers);
+  rwy_english_ = new QCheckBox(
+      QStringLiteral("ローマ字が英単語のとき、英単語も候補に出す（例：meeting）"), helpers);
+  rwy_my_info_ = new QCheckBox(
+      QStringLiteral("「めあど」「でんわ」などで、下の「自分の情報」を候補に出す"), helpers);
+  rwy_learn_notice_ = new QCheckBox(
+      QStringLiteral("手直しを覚えたとき、短くお知らせする"), helpers);
+  rwy_number_format_ = new QCheckBox(
+      QStringLiteral("数字の自動整形（例：25000 → 25,000）"), helpers);
+  rwy_number_fullwidth_ = new QCheckBox(
+      QStringLiteral("1桁の数字は全角（１）、2桁以上は半角（12）にする"), helpers);
+  rwy_number_comma_ = new QCheckBox(
+      QStringLiteral("4桁以上の数字にカンマを付ける（年・電話・郵便番号・型番などは付けません）"),
+      helpers);
+  rwy_number_learned_ = new QLabel(helpers);
+  rwy_number_learned_->setWordWrap(true);
+  {
+    // Habits learned per application (number_style_learned.tsv): the check
+    // boxes above are the base; the learned style wins in that application.
+    QString learned;
+    const auto contents = FileUtil::GetContents(FileUtil::JoinPath(
+        SystemUtil::GetUserProfileDirectory(), "number_style_learned.tsv"));
+    if (contents.ok()) {
+      size_t pos = 0;
+      const std::string& text = *contents;
+      while (pos < text.size()) {
+        size_t eol = text.find('\n', pos);
+        if (eol == std::string::npos) eol = text.size();
+        const std::string line = text.substr(pos, eol - pos);
+        pos = eol + 1;
+        if (line.empty() || line[0] == '#') continue;
+        const size_t t1 = line.find('\t');
+        const size_t t2 =
+            t1 == std::string::npos ? t1 : line.find('\t', t1 + 1);
+        if (t2 == std::string::npos) continue;
+        const int comma = std::atoi(line.substr(t1 + 1, t2 - t1 - 1).c_str());
+        const int full = std::atoi(line.substr(t2 + 1).c_str());
+        QStringList what;
+        if (comma >= 3) what << QStringLiteral("カンマあり");
+        if (comma <= -3) what << QStringLiteral("カンマなし");
+        if (full >= 3) what << QStringLiteral("1桁は全角");
+        if (full <= -3) what << QStringLiteral("1桁は半角");
+        if (!what.isEmpty()) {
+          learned += QStringLiteral("%1：%2\n")
+                         .arg(QString::fromUtf8(line.substr(0, t1).c_str()),
+                              what.join(QStringLiteral("、")));
+        }
+      }
+    }
+    rwy_number_learned_->setText(
+        learned.isEmpty()
+            ? QStringLiteral("アプリごとの数字の覚えた書き方：まだありません"
+                             "（Excelなど表計算ではカンマなしが初期設定です）")
+            : QStringLiteral("アプリごとの数字の覚えた書き方（そのアプリでは"
+                             "上の設定より優先されます）：\n") + learned);
+  }
+  rwy_typo_ = new QCheckBox(
+      QStringLiteral("打ち間違いのとき「もしかして」の候補を出す（例：saiyop → 最初）"),
+      helpers);
+  helpers_layout->addWidget(rwy_typo_);
+  helpers_layout->addWidget(rwy_number_format_);
+  helpers_layout->addWidget(rwy_number_fullwidth_);
+  helpers_layout->addWidget(rwy_number_comma_);
+  helpers_layout->addWidget(rwy_number_learned_);
+  helpers_layout->addWidget(rwy_app_learning_);
+  helpers_layout->addWidget(rwy_learn_notice_);
+  helpers_layout->addWidget(rwy_english_);
+  helpers_layout->addWidget(rwy_my_info_);
+  auto* copy_row = new QHBoxLayout();
+  copy_row->addWidget(new QLabel(
+      QStringLiteral("コピー履歴を残す数（0でオフ。「こぴー」と打つと候補に出ます）"),
+      helpers));
+  rwy_copy_size_ = new QSpinBox(helpers);
+  rwy_copy_size_->setRange(0, 100);
+  copy_row->addWidget(rwy_copy_size_);
+  copy_row->addStretch(1);
+  helpers_layout->addLayout(copy_row);
+  rwy_page_layout->addWidget(helpers);
+
+  // My information.
+  rwy_page_layout->addWidget(new QLabel(
+      QStringLiteral("自分の情報（このPCのユーザーフォルダにだけ保存します）"), rwy_page));
+  my_info_table_ = new QTableWidget(rwy_page);
+  my_info_table_->setColumnCount(3);
+  my_info_table_->setHorizontalHeaderLabels(
+      {QStringLiteral("項目"), QStringLiteral("読み（「,」で区切る）"),
+       QStringLiteral("内容")});
+  my_info_table_->horizontalHeader()->setStretchLastSection(true);
+  my_info_table_->setMinimumHeight(180);
+  rwy_page_layout->addWidget(my_info_table_);
+  rwy_page_layout->addWidget(new QLabel(
+      QStringLiteral("内容を入れた行だけが使われます。下の空の行には、自分で項目名と読みを決めて登録できます。"),
+      rwy_page));
+
+  // Pinned copy-history items.
+  rwy_page_layout->addWidget(new QLabel(
+      QStringLiteral("ピン留めするコピー履歴（1行に1つ。ここに書いたものだけがファイルに保存されます）"),
+      rwy_page));
+  copy_pins_edit_ = new QPlainTextEdit(rwy_page);
+  copy_pins_edit_->setMaximumHeight(80);
+  rwy_page_layout->addWidget(copy_pins_edit_);
+  LoadRunWithYouFiles();
+  const auto rwy_changed = [this]() { EnableApplyButton(); };
+  QObject::connect(rwy_app_learning_, &QCheckBox::toggled, this,
+                   [rwy_changed](bool) { rwy_changed(); });
+  QObject::connect(rwy_learn_notice_, &QCheckBox::toggled, this,
+                   [rwy_changed](bool) { rwy_changed(); });
+  for (QCheckBox* box :
+       {rwy_number_format_, rwy_number_fullwidth_, rwy_number_comma_,
+        rwy_typo_}) {
+    QObject::connect(box, &QCheckBox::toggled, this,
+                     [rwy_changed](bool) { rwy_changed(); });
+  }
+  QObject::connect(rwy_english_, &QCheckBox::toggled, this,
+                   [rwy_changed](bool) { rwy_changed(); });
+  QObject::connect(rwy_my_info_, &QCheckBox::toggled, this,
+                   [rwy_changed](bool) { rwy_changed(); });
+  QObject::connect(rwy_copy_size_, QOverload<int>::of(&QSpinBox::valueChanged),
+                   this, [rwy_changed](int) { rwy_changed(); });
+  QObject::connect(my_info_table_, &QTableWidget::itemChanged, this,
+                   [rwy_changed](QTableWidgetItem*) { rwy_changed(); });
+  QObject::connect(copy_pins_edit_, &QPlainTextEdit::textChanged, this,
+                   [rwy_changed]() { rwy_changed(); });
   rwy_page_layout->addStretch(1);
   configDialogTabWidget->addTab(rwy_page, QStringLiteral("Run with you"));
   rwy_page_ = rwy_page;
@@ -1073,6 +1207,7 @@ bool ConfigDialog::Update() {
     return false;
   }
 
+  SaveRunWithYouFiles();
   config::Config config;
   ConvertToProto(&config);
   if (config.enable_external_dictionary() &&
@@ -3760,10 +3895,10 @@ class ConversionStatusPreviewWidget final : public QWidget {
     const double cell_width = (width() - 20.0) / columns;
     const double cell_height = (height() - 12.0) / rows;
     const QString labels[4] = {
-        StatusUiText("Reading", "入力中"), QStringLiteral("Mozc"),
+        StatusUiText("Reading", "入力中"), QStringLiteral("Run with you"),
         StatusUiText("Zenz processing", "Zenz処理中"),
         StatusUiText("Zenz applied", "Zenz適用済み")};
-    const char* words[4] = {"入力中", "Mozc", "Zenz…", "Zenz"};
+    const char* words[4] = {"入力中", "Run with you", "Zenz…", "Zenz"};
     const char* symbols[4] = {"あ", "M", "…", "Z"};
     const uint32_t colors[4] = {
         style_.reading_color(), style_.mozc_color(),
@@ -6364,6 +6499,15 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
   SET_CHECKBOX(spellingCorrectionCheckBox, use_spelling_correction);
   external_dictionary_enabled_->setChecked(config.enable_external_dictionary());
   run_with_you_enabled_->setChecked(config.run_with_you_continuation());
+  rwy_app_learning_->setChecked(config.run_with_you_app_learning());
+  rwy_english_->setChecked(config.run_with_you_english_candidates());
+  rwy_learn_notice_->setChecked(config.run_with_you_learn_notice());
+  rwy_number_format_->setChecked(config.run_with_you_number_format());
+  rwy_typo_->setChecked(config.run_with_you_typo_suggest());
+  rwy_number_fullwidth_->setChecked(config.run_with_you_number_fullwidth());
+  rwy_number_comma_->setChecked(config.run_with_you_number_comma());
+  rwy_my_info_->setChecked(config.run_with_you_my_info());
+  rwy_copy_size_->setValue(static_cast<int>(config.run_with_you_copy_history_size()));
   external_dictionary_sources_ = config::GetExternalDictionarySources(config);
   external_dictionary_summary_->setText(
       QStringLiteral("登録済み：%1 ファイル").arg(
@@ -6794,6 +6938,16 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
   config->set_enable_external_dictionary(
       external_dictionary_enabled_->isChecked());
   config->set_run_with_you_continuation(run_with_you_enabled_->isChecked());
+  config->set_run_with_you_app_learning(rwy_app_learning_->isChecked());
+  config->set_run_with_you_english_candidates(rwy_english_->isChecked());
+  config->set_run_with_you_learn_notice(rwy_learn_notice_->isChecked());
+  config->set_run_with_you_number_format(rwy_number_format_->isChecked());
+  config->set_run_with_you_typo_suggest(rwy_typo_->isChecked());
+  config->set_run_with_you_number_fullwidth(rwy_number_fullwidth_->isChecked());
+  config->set_run_with_you_number_comma(rwy_number_comma_->isChecked());
+  config->set_run_with_you_my_info(rwy_my_info_->isChecked());
+  config->set_run_with_you_copy_history_size(
+      static_cast<uint32_t>(rwy_copy_size_->value()));
   config::SetExternalDictionarySources(external_dictionary_sources_, config);
 
   // InformationListConfig
@@ -9531,6 +9685,219 @@ void ConfigDialog::RecordCurrentStateAsApplied() {
 #ifdef __APPLE__
   initial_startup_enabled_ = startupCheckBox->isChecked();
 #endif  // __APPLE__
+}
+
+namespace {
+struct MyInfoField {
+  const char* label;
+  const char* readings;
+};
+constexpr MyInfoField kMyInfoFields[] = {
+    {"氏名", "なまえ,おなまえ,しめい"},
+    {"ふりがな", "ふりがな,よみがな,よみ"},
+    {"メールアドレス", "めあど,めーる,めーるあどれす,いめーる"},
+    {"電話番号", "でんわ,でんわばんごう,けいたい"},
+    {"郵便番号", "ゆうびん,ゆうびんばんごう"},
+    {"住所", "じゅうしょ,すみ"},
+    {"会社名", "かいしゃ,かいしゃめい"},
+    {"所属・部署", "しょぞく,ぶしょ"},
+    {"URL", "ゆーあーるえる,さいと,ほーむぺーじ"},
+};
+constexpr int kMyInfoCustomRows = 5;
+
+std::string RwyEscape(const std::string& text) {
+  std::string out;
+  for (char c : text) {
+    if (c == '\t') {
+      out += "\\t";
+    } else if (c == '\n') {
+      out += "\\n";
+    } else if (c == '\r') {
+    } else if (c == '\\') {
+      out += "\\\\";
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
+std::string RwyUnescape(const std::string& text) {
+  std::string out;
+  for (size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == '\\' && i + 1 < text.size()) {
+      const char n = text[i + 1];
+      if (n == 't') { out += '\t'; ++i; continue; }
+      if (n == 'n') { out += '\n'; ++i; continue; }
+      if (n == '\\') { out += '\\'; ++i; continue; }
+    }
+    out += text[i];
+  }
+  return out;
+}
+}  // namespace
+
+void ConfigDialog::LoadRunWithYouFiles() {
+  // The table: standard fields first, then free rows.
+  struct Row {
+    QString label, readings, value;
+  };
+  std::vector<Row> rows;
+  for (const MyInfoField& f : kMyInfoFields) {
+    rows.push_back({QString::fromUtf8(f.label), QString::fromUtf8(f.readings),
+                    QString()});
+  }
+  std::vector<Row> custom;
+  const std::string info_path = FileUtil::JoinPath(
+      SystemUtil::GetUserProfileDirectory(), "my_info.tsv");
+  const auto info = FileUtil::GetContents(info_path);
+  if (info.ok()) {
+    // Group the lines (reading, value, label) by (label, value).
+    std::vector<std::pair<std::pair<QString, QString>, QStringList>> groups;
+    size_t pos = 0;
+    const std::string& text = *info;
+    while (pos < text.size()) {
+      size_t eol = text.find('\n', pos);
+      if (eol == std::string::npos) eol = text.size();
+      std::string line = text.substr(pos, eol - pos);
+      pos = eol + 1;
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      if (line.empty() || line[0] == '#') continue;
+      const size_t t1 = line.find('\t');
+      if (t1 == std::string::npos) continue;
+      const size_t t2 = line.find('\t', t1 + 1);
+      const std::string reading = line.substr(0, t1);
+      const std::string value =
+          RwyUnescape(line.substr(t1 + 1, t2 == std::string::npos
+                                              ? std::string::npos
+                                              : t2 - t1 - 1));
+      const std::string label =
+          t2 == std::string::npos ? std::string() : line.substr(t2 + 1);
+      const auto key = std::make_pair(QString::fromUtf8(label),
+                                      QString::fromUtf8(value));
+      bool found = false;
+      for (auto& g : groups) {
+        if (g.first == key) {
+          g.second.push_back(QString::fromUtf8(reading));
+          found = true;
+          break;
+        }
+      }
+      if (!found) groups.push_back({key, QStringList{QString::fromUtf8(reading)}});
+    }
+    for (const auto& g : groups) {
+      bool placed = false;
+      for (Row& r : rows) {
+        if (r.label == g.first.first && r.value.isEmpty()) {
+          r.value = g.first.second;
+          r.readings = g.second.join(QStringLiteral(","));
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        custom.push_back({g.first.first, g.second.join(QStringLiteral(",")),
+                          g.first.second});
+      }
+    }
+  }
+  const int total = static_cast<int>(rows.size()) +
+                    std::max<int>(kMyInfoCustomRows,
+                                  static_cast<int>(custom.size()) + 1);
+  QSignalBlocker blocker(my_info_table_);
+  my_info_table_->setRowCount(total);
+  int r = 0;
+  for (const Row& row : rows) {
+    auto* label = new QTableWidgetItem(row.label);
+    label->setFlags(label->flags() & ~Qt::ItemIsEditable);
+    my_info_table_->setItem(r, 0, label);
+    my_info_table_->setItem(r, 1, new QTableWidgetItem(row.readings));
+    my_info_table_->setItem(r, 2, new QTableWidgetItem(row.value));
+    ++r;
+  }
+  for (; r < total; ++r) {
+    const int i = r - static_cast<int>(rows.size());
+    const bool has = i < static_cast<int>(custom.size());
+    my_info_table_->setItem(
+        r, 0, new QTableWidgetItem(has ? custom[i].label : QString()));
+    my_info_table_->setItem(
+        r, 1, new QTableWidgetItem(has ? custom[i].readings : QString()));
+    my_info_table_->setItem(
+        r, 2, new QTableWidgetItem(has ? custom[i].value : QString()));
+  }
+  my_info_table_->resizeColumnsToContents();
+
+  // Pinned copy-history items.
+  const std::string pins_path = FileUtil::JoinPath(
+      SystemUtil::GetUserProfileDirectory(), "copy_pins.tsv");
+  const auto pins = FileUtil::GetContents(pins_path);
+  QStringList pin_lines;
+  if (pins.ok()) {
+    size_t pos = 0;
+    const std::string& text = *pins;
+    while (pos < text.size()) {
+      size_t eol = text.find('\n', pos);
+      if (eol == std::string::npos) eol = text.size();
+      std::string line = text.substr(pos, eol - pos);
+      pos = eol + 1;
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      if (line.empty() || line[0] == '#') continue;
+      pin_lines.push_back(QString::fromUtf8(RwyUnescape(line)));
+    }
+  }
+  QSignalBlocker pins_blocker(copy_pins_edit_);
+  copy_pins_edit_->setPlainText(pin_lines.join(QStringLiteral("\n")));
+}
+
+void ConfigDialog::SaveRunWithYouFiles() const {
+  // my_info.tsv: reading <TAB> value <TAB> label.
+  std::string info =
+      "# Run with you: my information (reading<TAB>value<TAB>label).\n"
+      "# Edit it in the settings dialog. Used only on this PC.\n";
+  bool any = false;
+  for (int r = 0; r < my_info_table_->rowCount(); ++r) {
+    const QTableWidgetItem* label = my_info_table_->item(r, 0);
+    const QTableWidgetItem* readings = my_info_table_->item(r, 1);
+    const QTableWidgetItem* value = my_info_table_->item(r, 2);
+    if (label == nullptr || readings == nullptr || value == nullptr) continue;
+    const QString v = value->text().trimmed();
+    if (v.isEmpty()) continue;
+    const QString normalized =
+        QString(readings->text()).replace(QStringLiteral("、"), QStringLiteral(","));
+    for (const QString& reading : normalized.split(QLatin1Char(','))) {
+      const QString trimmed = reading.trimmed();
+      if (trimmed.isEmpty()) continue;
+      info += trimmed.toStdString() + "\t" + RwyEscape(v.toStdString()) + "\t" +
+              label->text().toStdString() + "\n";
+      any = true;
+    }
+  }
+  const std::string info_path = FileUtil::JoinPath(
+      SystemUtil::GetUserProfileDirectory(), "my_info.tsv");
+  if (any) {
+    FileUtil::SetContents(info_path, info).IgnoreError();
+  } else {
+    FileUtil::UnlinkIfExists(info_path).IgnoreError();
+  }
+
+  // copy_pins.tsv: one pinned text per line.
+  std::string pins =
+      "# Run with you: pinned copy-history items (one per line).\n";
+  bool any_pin = false;
+  for (const QString& line :
+       copy_pins_edit_->toPlainText().split(QLatin1Char('\n'))) {
+    const QString trimmed = line.trimmed();
+    if (trimmed.isEmpty()) continue;
+    pins += RwyEscape(trimmed.toStdString()) + "\n";
+    any_pin = true;
+  }
+  const std::string pins_path = FileUtil::JoinPath(
+      SystemUtil::GetUserProfileDirectory(), "copy_pins.tsv");
+  if (any_pin) {
+    FileUtil::SetContents(pins_path, pins).IgnoreError();
+  } else {
+    FileUtil::UnlinkIfExists(pins_path).IgnoreError();
+  }
 }
 
 bool ConfigDialog::IsModified() const {

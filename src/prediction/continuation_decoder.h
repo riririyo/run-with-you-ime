@@ -150,6 +150,17 @@ class ContinuationDecoder {
   // Checked at most once a minute. Nothing is ever written.
   static void MaybeLoadPersonalData();
 
+  // Run with you: the text just copied to the clipboard, offered once after a
+  // commit when it was copied at most a minute ago, or at most ten minutes ago
+  // and it contains a word of the current topic (`topic_words`). Never more
+  // than 3 times for the same text, and never a text that is already in
+  // `history` (the text before the cursor). Returns "" when there is none.
+  // Needs `copy_history_size > 0` (the setting).
+  static std::string CopiedTextSuggestion(
+      absl::string_view history, int64_t now_seconds,
+      const std::vector<std::string>& topic_words);
+  static void ResetCopiedTextCounter();
+
   // Current unix time from mozc::Clock.
   static int64_t NowSeconds();
 

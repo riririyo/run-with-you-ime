@@ -62,6 +62,14 @@ std::wstring_view TruncateWindowTitle(std::wstring_view title);
 // only, and only when the foreground window belongs to this process).
 void FillApplicationInfo(commands::Context* context);
 
+// Run with you: the text on the clipboard, when it changed since this process
+// last looked (UTF-8, at most kMaxClipboardUnits UTF-16 units; texts that the
+// copying application marked as excluded from clipboard history, for example
+// by a password manager, are never returned). The first call in a process
+// returns the current text. Returns false when there is nothing new.
+constexpr size_t kMaxClipboardUnits = 500;
+bool ReadClipboardTextIfChanged(std::string* utf8);
+
 }  // namespace tsf
 }  // namespace win32
 }  // namespace mozc

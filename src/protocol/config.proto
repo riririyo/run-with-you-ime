@@ -263,6 +263,32 @@ message Config {
   optional bool run_with_you_continuation = 1069 [default = true];
   // Removed: the first category (field 1070). Do not reuse the number.
   reserved 1070;
+  // Run with you, stage 2: small helpers, each can be switched off.
+  // Number of copied texts kept in memory for the candidates (0 = off).
+  optional uint32 run_with_you_copy_history_size = 1071 [default = 20];
+  // Remember which candidates were chosen in each application (per exe, and
+  // per well-known site in browsers) and put them first there.
+  optional bool run_with_you_app_learning = 1072 [default = true];
+  // English word of the typed romaji as a candidate.
+  optional bool run_with_you_english_candidates = 1073 [default = true];
+  // "My information" (e-mail, phone, address...) candidates.
+  optional bool run_with_you_my_info = 1074 [default = true];
+  // Show a one-line notice for a moment when a manual correction of the
+  // live conversion was learned.
+  optional bool run_with_you_learn_notice = 1075 [default = true];
+  // Number style: the first candidate of a typed number follows the usual
+  // Japanese writing. The master switch and its two rules; learned
+  // per-application habits may flip the rules, a manual change wins.
+  optional bool run_with_you_number_format = 1076 [default = true];
+  // A single digit is full-width ("１"), longer numbers half-width.
+  optional bool run_with_you_number_fullwidth = 1077 [default = true];
+  // Thousands separators from 4 digits ("25,000"), except for years, phone
+  // and postal numbers, model numbers, decimals and codes.
+  optional bool run_with_you_number_comma = 1078 [default = true];
+  // "もしかして": words the typed romaji may have been meant as when it has a
+  // typing slip (added after the first candidate; nothing is replaced), and
+  // learning of the slips the user corrected by retyping.
+  optional bool run_with_you_typo_suggest = 1079 [default = true];
 
   // The style of candidate selection shortcut.
   // Note that if the current Request has SpecialRomajiTable (== the keyevent

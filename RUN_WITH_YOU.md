@@ -273,6 +273,96 @@ window is drawn when there is no composition (the code path is the same one
 that draws suggestions, but only compiled); Ctrl+1/2/3 can clash with
 application shortcuts (browser tab switching) only while the list is visible.
 
+### Stage 2: light helpers (each has its own setting, all in the "Run with you" tab)
+Rule kept from the user's request: the live conversion and the Zenz correction
+are not touched (defaults, delays, speed). Nothing below runs a model, and the
+work is done at commit time or is a few table lookups; the only per-keystroke
+cost is a hash lookup. Master switch `run_with_you_continuation` turns all of
+it off.
+
+| Feature | Where | Setting |
+|---|---|---|
+| Per-application learning of chosen candidates (live conversion included) | `rewriter/run_with_you_rewriter.cc` (`Rewrite` puts the learned one first, `Finish` learns), `prediction/personal_memory.{h,cc}` (`AppConversionMemory`), file `app_conversion_memory.tsv` | `run_with_you_app_learning` |
+| English word candidate (`meeting`, `design`, `review`; first in code editors / when the topic is about code) | same rewriter, `EnglishWords` + `data/continuation/english_words.inc` (about 1100 words written for this project, no third-party list) | `run_with_you_english_candidates` |
+| My information (`めあど`, `でんわ`, `じゅうしょ` ...) | `MyInfo`, file `my_info.tsv` (settings table writes it) | `run_with_you_my_info` |
+| Copy history (RAM; only pinned items are saved in `copy_pins.tsv`) | TIP reads the clipboard once per change (`tip_application_info.cc`, `Context.clipboard_text`), server `Session::IngestClipboardText`, candidates by the reading `こぴー` / `ぺーすと`, and one just-copied text after a commit (`ContinuationDecoder::CopiedTextSuggestion`) | `run_with_you_copy_history_size` (default 20, 0 = off) |
+
+Details worth knowing
+- **Learning only what the user changed.** The rewriter remembers the
+  converter's own first choice for each (application, reading) at display time;
+  `Finish` learns a commit only when the user's choice differs from it (a
+  return to kana counts double). A result the user accepted is never learned,
+  so unfixed text is exactly what the converter produced. A choice is applied
+  after it was made twice (once for a return to kana); the latest habit wins
+  (older choices halve). Browsers: the key is `chrome.exe#slack` when the tab
+  title names a known site (title is compared only, never stored). Unknown
+  sites share `chrome.exe`.
+- **Not in** password / number / tel / e-mail / URL fields, private fields,
+  incognito, history learning off. Max 3000 rows. Delete the file to forget.
+- **Clipboard.** Excluded: clipboard formats `ExcludeClipboardContentFromMonitorProcessing`
+  and `CanIncludeInClipboardHistory = 0` (set by password managers and
+  Windows itself), texts over 500 UTF-16 units, private / password fields. The
+  clipboard is read only on a key press and only when
+  `GetClipboardSequenceNumber` changed; `OpenClipboard` is never waited for.
+- **Learned notice ("覚えました：かのじょ → かのじょ（app）").** The logic is
+  done and tested: `AppConversionMemory::Record` reports only the moment a
+  choice becomes applicable (repeats are silent), the rewriter keeps the text
+  (`RunWithYouRewriter::TakeLearnedNotice`, setting `run_with_you_learn_notice`,
+  default on). **The on-screen display is not built.** Reason: the existing
+  focus-free windows (`conversion_status_window`, mode indicator) draw only the
+  input-mode icon and are driven by the TIP from mode-change events; showing
+  arbitrary text there, or in the candidate window footer, needs a new field in
+  the server output, a renderer command and layout code that cannot be tried
+  without a real Windows PC, and a mistake would touch the typing path the user
+  wants unchanged. Next step: add `Output.notice`, fill it from
+  `TakeLearnedNotice()` in the session, and draw it in a new small
+  `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` popup (like the mode indicator) that
+  closes by timer after 1.5 s.
+- **Number style (setting "数字の自動整形", plus separate rules for width and
+  comma).** For a typed number the first candidate follows Japanese writing:
+  one digit full-width (`1` → `１`), two or more half-width (`12`), thousands
+  commas from four digits (`25000` → `25,000`). No comma for years (1900-2100),
+  numbers starting with 0 (phones), after `〒`, `-`, `.`, `/`, `:`, `#`, `_` or a
+  Latin letter (decimals, model numbers, URLs, codes). Mozc's own number
+  rewriter candidates stay on the list; only the first one changes (the number
+  stays first only as far as the converter's own order, nothing else is
+  touched). Spreadsheets (`excel.exe`, `scalc.exe`...) default to no comma.
+  Learning: when the user commits a different style than the one shown, three
+  such corrections in one application flip that rule there (five at most; going
+  back takes as many), saved in `number_style_learned.tsv` (delete to forget).
+  The notice text is "覚えました：数字はカンマなし（app）". The settings dialog
+  shows the learned styles per application; the learned style wins in that
+  application, the check boxes are the base elsewhere. Digits are not put into
+  the per-reading memory above. Try: type `25000` and Space in Notepad →
+  `25,000`; in Excel → `25000`.
+- **"もしかして" for typing slips (setting "打ち間違いのとき「もしかして」…").**
+  Example: you meant `さいしょ` but typed `saiyop`; live conversion shows
+  `再夜p` and the list gets `最初` (description "もしかして") right after the
+  first candidate. **Nothing is replaced and the live conversion result is not
+  changed**; at most 2 candidates. Slips that are tolerated: a neighbouring
+  QWERTY key, one missing / extra letter, two swapped letters, a stray last
+  letter (up to two such slips from 5 letters on); `sh/sy`, `chi/ti`, `tsu/tu`
+  typings count as the same. It is offered only when the reading still has a
+  Latin letter in it (an unfinished romaji like `p`), when you corrected the
+  same slip before, or when the word already appears in the text before the
+  cursor / the current topic - so ordinary typing is never decorated.
+  Words come from a hand-made list of 244 common and lyric-like words
+  (`data/continuation/typo_words.inc`); the Mozc dictionary is not searched
+  (Mozc has no desktop typing-correction module to reuse). The check is a few
+  thousand character comparisons, only after the commit-free Rewrite step.
+  Learning: when you delete a slip, retype and commit a word of the list
+  within 3 minutes, the pair (`saiyop` -> `最初`) is kept in `typo_learned.tsv`
+  (only list words, max 500 pairs, delete to forget), shown first next time
+  and the notice "覚えました：saiyop → 最初（打ち間違い）" is prepared once.
+  Not covered: words outside the list, slips of more than two keystrokes.
+- **Name shown in the typing-state indicator** (renderer status window and its
+  preview in the settings) now reads "Run with you" instead of "Mozc"; the
+  internal names (`kMozc`, `mozc_color`, process names) are unchanged.
+- **Not built:** a viewer for the (RAM-only) copy history in the settings
+  dialog; the dialog manages the pinned items. Type `こぴー` to see the list.
+- Tests: `prediction/personal_memory_test.cc`, `rewriter/run_with_you_rewriter_test.cc`,
+  `continuation_decoder_test.cc` (copied text), all in the Linux CI job.
+
 ## How to try it (Windows 10 1809 or later, x64)
 1. Download the `Mozc64_x64.msi` artifact of the latest "CI for Windows" run and
    install it (it replaces Mozkey: the product identifiers are unchanged on
