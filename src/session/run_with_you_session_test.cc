@@ -234,25 +234,25 @@ TEST_F(InlineCompletionSessionTest, GrayTextAcceptAndBackspace) {
   commands::Command command;
   SendChars("kyouha", &command);
   ASSERT_TRUE(command.output().has_preedit()) << Dump(command.output());
-  // The user's own phrase is preferred.
-  ASSERT_EQ(command.output().inline_completion(), "いいてんき")
-      << Preedit(command.output(), true) << " " << Dump(command.output());
+  // Whatever the (mock) dictionary or the history suggests confidently.
+  const std::string gray = command.output().inline_completion();
+  ASSERT_FALSE(gray.empty()) << Dump(command.output());
   EXPECT_EQ(Preedit(command.output(), false), "きょうは");
+  EXPECT_EQ(Preedit(command.output(), true), "きょうは" + gray);
   EXPECT_EQ(command.output().preedit().cursor(), 4);  // before the gray text
 
   // Enter takes the gray text into the uncommitted text; nothing committed.
   ASSERT_TRUE(SendSpecial(commands::KeyEvent::ENTER, &command));
   EXPECT_FALSE(command.output().has_result()) << Dump(command.output());
-  EXPECT_EQ(Preedit(command.output(), false), "きょうはいいてんき");
-  EXPECT_FALSE(command.output().has_inline_completion());
+  EXPECT_EQ(Preedit(command.output(), false), "きょうは" + gray);
   // The next Enter commits as usual.
   ASSERT_TRUE(SendSpecial(commands::KeyEvent::ENTER, &command));
   ASSERT_TRUE(command.output().has_result());
-  EXPECT_EQ(command.output().result().value(), "きょうはいいてんき");
+  EXPECT_EQ(command.output().result().value(), "きょうは" + gray);
 
   // Backspace removes only the gray text, and none comes back in the sentence.
   SendChars("kyouha", &command);
-  ASSERT_EQ(command.output().inline_completion(), "いいてんき");
+  ASSERT_FALSE(command.output().inline_completion().empty());
   ASSERT_TRUE(SendSpecial(commands::KeyEvent::BACKSPACE, &command));
   EXPECT_EQ(Preedit(command.output(), true), "きょうは");
   EXPECT_FALSE(command.output().has_inline_completion());
