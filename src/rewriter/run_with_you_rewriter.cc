@@ -38,6 +38,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
 #include "base/clock.h"
@@ -107,17 +108,17 @@ std::map<std::string, std::string>& NativeTops() {
       new std::map<std::string, std::string>();
   return *t;
 }
-void NoteNativeTop(const std::string& app, const std::string& key,
-                   const std::string& value) {
+void NoteNativeTop(absl::string_view app, absl::string_view key,
+                   absl::string_view value) {
   std::lock_guard<std::mutex> lock(NativeTopMutex());
   auto& tops = NativeTops();
   if (tops.size() > 300) tops.clear();
-  tops[app + "\t" + key] = value;
+  tops[absl::StrCat(app, "\t", key)] = std::string(value);
 }
-bool NativeTopOf(const std::string& app, const std::string& key,
+bool NativeTopOf(absl::string_view app, absl::string_view key,
                  std::string* value) {
   std::lock_guard<std::mutex> lock(NativeTopMutex());
-  const auto it = NativeTops().find(app + "\t" + key);
+  const auto it = NativeTops().find(absl::StrCat(app, "\t", key));
   if (it == NativeTops().end()) return false;
   *value = it->second;
   return true;
@@ -219,7 +220,7 @@ void NoteRecentRaw(const std::string& app, const std::string& raw, int64_t now) 
   list.push_back({raw, now});
 }
 
-bool HasAsciiLetter(const std::string& text) {
+bool HasAsciiLetter(absl::string_view text) {
   for (char c : text) {
     if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) return true;
   }
@@ -398,7 +399,7 @@ bool RunWithYouRewriter::Rewrite(const ConversionRequest& request,
 
   ExtraRequest extra;
   extra.app = AppTone::NormalizeExeName(request.context().application_exe_name());
-  extra.key = segment->key();
+  extra.key = std::string(segment->key());
   extra.raw = request.composer().GetRawString();
   extra.my_info = config.run_with_you_my_info();
   extra.english = config.run_with_you_english_candidates();
@@ -586,7 +587,8 @@ void RunWithYouRewriter::Finish(const ConversionRequest& request,
                                converter::Attribute::NUMBER;
     if (chosen.attributes & kSkip) continue;
     if (chosen.effective_converted_segment_count() != 1) continue;
-    const std::string& key = chosen.key.empty() ? segment.key() : chosen.key;
+    const std::string key =
+        chosen.key.empty() ? std::string(segment.key()) : chosen.key;
     if (chosen.value.empty() || chosen.value == "\n") continue;
     // Only readings of kana: numbers, symbols and Latin text are not learned.
     // Learn only a change the user made: the converter's own first choice

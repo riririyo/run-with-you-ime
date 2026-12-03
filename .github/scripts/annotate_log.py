@@ -9,10 +9,11 @@ import re
 import sys
 
 PATTERN = re.compile(
-    r"(error|Error|ERROR|FAILED|Failure|FAILURE|Expected|Which is|Value of|"
-    r"Actual|undefined reference|unresolved external|fatal|\[  FAILED  \]|"
-    r"note: |No such file)"
+    r"(error[: ]|ERROR|FAILED|Failure|FAILURE|Expected|Which is|Value of|"
+    r"Actual|undefined reference|unresolved external|fatal|No such file|"
+    r"in passing argument|candidate)"
 )
+NOISE = re.compile(r"deprecated|declared here|^\s*\|\s*\^?~*\s*$")
 CHUNK = 3500
 MAX_ANNOTATIONS = 9
 
@@ -24,9 +25,9 @@ def main() -> int:
     keep = []
     seen = set()
     for i, line in enumerate(lines):
-        if PATTERN.search(line):
+        if PATTERN.search(line) and not NOISE.search(line):
             for j in range(max(0, i - 1), min(len(lines), i + 3)):
-                if j not in seen:
+                if j not in seen and not NOISE.search(lines[j]):
                     seen.add(j)
                     keep.append(lines[j].rstrip()[:400])
     if not keep:
