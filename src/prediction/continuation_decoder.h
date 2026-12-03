@@ -132,6 +132,14 @@ class ContinuationDecoder {
   void RecordCommit(const ConversionRequest& request,
                     absl::Span<const Result> committed) const;
 
+  // The same for a commit that did not go through the converter (live
+  // conversion, Zenz correction, punctuation that commits the visible text):
+  // Mozc's Finish() is not called there, so the session calls this. Skipped
+  // when RecordCommit saw the same text less than 3 seconds ago (some paths
+  // do both).
+  void RecordDirectCommit(const ConversionRequest& request,
+                          absl::string_view text) const;
+
   // Words that match the current topic -> weight in (0, 1]. Used to give a
   // small bonus to kana-typing candidates.
   // `app` is the application being typed in (same-application topics count

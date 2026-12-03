@@ -502,10 +502,51 @@ std::string ContinuationDecoder::CopiedTextSuggestion(
   return copied;
 }
 
+namespace {
+// The last text that was recorded, to skip a second record of one commit.
+std::mutex& LastRecordedMutex() {
+  static std::mutex* m = new std::mutex();
+  return *m;
+}
+std::string& LastRecordedText() {
+  static std::string* t = new std::string();
+  return *t;
+}
+absl::Time& LastRecordedTime() {
+  static absl::Time* t = new absl::Time(absl::InfinitePast());
+  return *t;
+}
+void NoteRecorded(absl::string_view text) {
+  std::lock_guard<std::mutex> lock(LastRecordedMutex());
+  LastRecordedText().assign(text.data(), text.size());
+  LastRecordedTime() = Clock::GetAbslTime();
+}
+bool RecordedJustNow(absl::string_view text) {
+  std::lock_guard<std::mutex> lock(LastRecordedMutex());
+  return LastRecordedText() == text &&
+         Clock::GetAbslTime() - LastRecordedTime() < absl::Seconds(3);
+}
+}  // namespace
+
+void ContinuationDecoder::RecordDirectCommit(const ConversionRequest& request,
+                                             absl::string_view text) const {
+  if (text.empty() || !IsEnabled(request)) return;
+  if (RecordedJustNow(text)) return;
+  Result result;
+  result.key = std::string(text);
+  result.value = std::string(text);
+  RecordCommit(request, absl::MakeConstSpan(&result, 1));
+}
+
 void ContinuationDecoder::RecordCommit(
     const ConversionRequest& request, absl::Span<const Result> committed) const {
   if (!IsEnabled(request)) return;
   if (committed.empty()) return;
+  {
+    std::string all;
+    for (const Result& r : committed) absl::StrAppend(&all, r.value);
+    NoteRecorded(all);
+  }
   const int64_t now = NowSeconds();
   const std::string app =
       AppTone::NormalizeExeName(request.context().application_exe_name());

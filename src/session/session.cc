@@ -58,7 +58,9 @@
 #include "engine/engine_interface.h"
 #include "engine/pinned_candidate_store.h"
 #include "protocol/commands.pb.h"
+#include "prediction/continuation_decoder.h"
 #include "prediction/personal_memory.h"
+#include "request/conversion_request.h"
 #include "protocol/config.pb.h"
 #include "session/ime_context.h"
 #include "session/key_event_transformer.h"
@@ -9990,6 +9992,22 @@ void Session::CommitStringDirectly(absl::string_view key,
   result->mutable_key()->append(key);
   result->mutable_value()->append(preedit);
   SetSessionState(ImeContext::PRECOMPOSITION, context_.get());
+
+  // Run with you: this commit does not reach the converter's Finish(), so
+  // tell the continuation (topic of the last 30 minutes, chosen / ignored
+  // counters) here. Cheap (a few map updates); it does nothing when the
+  // feature is off, in password / private fields or in incognito mode.
+  if (context_->GetConfig().run_with_you_continuation()) {
+    const ConversionRequest record_request =
+        ConversionRequestBuilder()
+            .SetComposer(context_->composer())
+            .SetRequestView(context_->GetRequest())
+            .SetContextView(command->input().context())
+            .SetConfigView(context_->GetConfig())
+            .Build();
+    prediction::ContinuationDecoder().RecordDirectCommit(record_request,
+                                                         preedit);
+  }
 
   // Get suggestion if zero_query_suggestion is set.
   // zero_query_suggestion is usually set where the client is a mobile.

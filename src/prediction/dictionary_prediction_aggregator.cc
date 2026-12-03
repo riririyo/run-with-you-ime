@@ -206,6 +206,18 @@ std::vector<Result> DictionaryPredictionAggregator::AggregateResultsForDesktop(
 
   std::vector<Result> results;
 
+  // Run with you: right after a commit (nothing typed yet) desktop shows only
+  // the "next word" candidates. Upstream desktop never asks for this (zero
+  // query suggestion is a mobile feature), so without this branch the
+  // continuation decoder was never reached on Windows. Independent of the
+  // dictionary-suggest setting: it has its own setting
+  // (run_with_you_continuation, which also switches zero_query_suggestion).
+  if (request.IsZeroQuerySuggestion() && IsZeroQueryEnabled(request)) {
+    absl::c_move(zero_query_decoder_.DecodeContinuationOnly(request),
+                 std::back_inserter(results));
+    return results;
+  }
+
   absl::string_view key = request.key();
 
   if (request.request_type() == ConversionRequest::SUGGESTION &&

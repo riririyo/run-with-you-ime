@@ -239,6 +239,14 @@ std::vector<Result> ZeroQueryDecoder::Decode(
   return results;
 }
 
+std::vector<Result> ZeroQueryDecoder::DecodeContinuationOnly(
+    const ConversionRequest& request) const {
+  if (request_util::IsLatinInputMode(request)) {
+    return {};
+  }
+  return continuation_decoder_.Decode(request);
+}
+
 bool ZeroQueryDecoder::AggregateWeekdayZeroQuery(
     const ConversionRequest& request, std::vector<Result>* results) const {
   DCHECK(results);

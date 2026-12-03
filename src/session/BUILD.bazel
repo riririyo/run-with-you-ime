@@ -237,9 +237,11 @@ mozc_cc_library(
         "//engine:engine_converter_interface",
         "//engine:engine_interface",
         "//engine:pinned_candidate_store",
+        "//prediction:continuation_decoder",
         "//prediction:personal_memory",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
+        "//request:conversion_request",
         "//transliteration",
         "//zenz:unix_socket_path",
         "//zenz:wire_protocol",
@@ -499,6 +501,29 @@ mozc_cc_test(
         "@com_google_absl//absl/strings",
         "@com_google_absl//absl/strings:str_format",
         "@com_google_absl//absl/time",
+    ],
+)
+
+mozc_cc_test(
+    name = "run_with_you_session_test",
+    size = "small",
+    srcs = ["run_with_you_session_test.cc"],
+    deps = [
+        ":session",
+        ":session_handler",
+        "//composer:key_parser",
+        "//composer:table",
+        "//config:config_handler",
+        "//engine",
+        "//engine:mock_data_engine_factory",
+        "//prediction:continuation_decoder",
+        "//prediction:topic_memory",
+        "//protocol:candidate_window_cc_proto",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+        "@com_google_absl//absl/log:check",
     ],
 )
 

@@ -385,6 +385,55 @@ TEST_F(PredictorTest, DisableAllSuggestion) {
   EXPECT_TRUE(pred2->predict_called());
 }
 
+// Run with you: right after a commit on desktop (zero query, the feature on),
+// the continuation candidates of the dictionary predictor come first and the
+// user history only fills the remaining places.
+TEST_F(PredictorTest, DesktopZeroQueryPutsContinuationFirst) {
+  request_->set_zero_query_suggestion(true);
+  config_->set_suggestions_size(3);
+  auto dictionary = std::make_unique<MockPredictor>();
+  auto history = std::make_unique<MockPredictor>();
+  std::vector<Result> continuation(2);
+  continuation[0].value = "アルバム";
+  continuation[1].value = "音楽活動";
+  std::vector<Result> learned(3);
+  learned[0].value = "h1";
+  learned[1].value = "h2";
+  learned[2].value = "h3";
+  EXPECT_CALL(*dictionary, Predict(_)).WillOnce(Return(continuation));
+  EXPECT_CALL(*history, Predict(_)).WillOnce(Return(learned));
+  auto predictor = std::make_unique<Predictor>(*modules_, std::move(dictionary),
+                                               std::move(history));
+  const ConversionRequest convreq =
+      CreateConversionRequest(ConversionRequest::SUGGESTION);
+  ASSERT_TRUE(convreq.IsZeroQuerySuggestion());
+  const std::vector<Result> results = predictor->Predict(convreq);
+  ASSERT_EQ(results.size(), 3);
+  EXPECT_EQ(results[0].value, "アルバム");
+  EXPECT_EQ(results[1].value, "音楽活動");
+  EXPECT_EQ(results[2].value, "h1");
+}
+
+// With the feature off (zero_query_suggestion false) the desktop order is the
+// upstream one.
+TEST_F(PredictorTest, DesktopZeroQueryOffKeepsUpstreamOrder) {
+  request_->set_zero_query_suggestion(false);
+  auto dictionary = std::make_unique<MockPredictor>();
+  auto history = std::make_unique<MockPredictor>();
+  std::vector<Result> one(1);
+  one[0].value = "d";
+  std::vector<Result> other(1);
+  other[0].value = "h";
+  EXPECT_CALL(*dictionary, Predict(_)).Times(AtMost(1)).WillOnce(Return(one));
+  EXPECT_CALL(*history, Predict(_)).WillOnce(Return(other));
+  auto predictor = std::make_unique<Predictor>(*modules_, std::move(dictionary),
+                                               std::move(history));
+  const std::vector<Result> results =
+      predictor->Predict(CreateConversionRequest(ConversionRequest::SUGGESTION));
+  ASSERT_FALSE(results.empty());
+  EXPECT_EQ(results[0].value, "h");
+}
+
 TEST_F(PredictorTest, Convert_NotConvertRequest) {
   auto predictor1 = std::make_unique<MockPredictor>();
   auto predictor2 = std::make_unique<MockPredictor>();

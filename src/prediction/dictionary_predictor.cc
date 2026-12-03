@@ -173,6 +173,16 @@ std::vector<Result> DictionaryPredictor::Predict(
     absl::c_move(tc_results, std::back_inserter(results));
   } else {
     results = aggregator_->AggregateResultsForDesktop(request);
+    if (request.IsZeroQuerySuggestion() &&
+        request.request().zero_query_suggestion()) {
+      // Run with you: the continuation candidates come already ordered and
+      // filtered; keep that order (the desktop cost function would favour
+      // long words because nothing was typed).
+      for (Result& result : results) {
+        result.cost = result.wcost;
+      }
+      return RerankAndFilterResults(request, std::move(results));
+    }
   }
 
   RewriteResultsForPrediction(request, absl::MakeSpan(results));

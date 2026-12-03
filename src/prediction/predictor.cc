@@ -220,6 +220,30 @@ std::vector<Result> Predictor::PredictForDesktop(
           .SetOptions(std::move(options))
           .Build();
 
+  // Run with you: right after a commit the "next word" candidates come
+  // first; the user history only fills the remaining places.
+  if (request.IsZeroQuerySuggestion() &&
+      request.request().zero_query_suggestion()) {
+    ConversionRequest::Options zero_options = request_for_prediction.options();
+    zero_options.max_dictionary_prediction_candidates_size = prediction_size;
+    const ConversionRequest zero_request =
+        ConversionRequestBuilder()
+            .SetConversionRequestView(request_for_prediction)
+            .SetOptions(std::move(zero_options))
+            .Build();
+    dictionary_results = dictionary_predictor_->Predict(zero_request);
+    if (dictionary_results.size() < prediction_size) {
+      user_history_results =
+          user_history_predictor_->Predict(request_for_prediction);
+      user_history_results.resize(std::min<size_t>(
+          user_history_results.size(),
+          prediction_size - dictionary_results.size()));
+    }
+    std::vector<Result> results = std::move(dictionary_results);
+    absl::c_move(user_history_results, std::back_inserter(results));
+    return results;
+  }
+
   user_history_results =
       user_history_predictor_->Predict(request_for_prediction);
 

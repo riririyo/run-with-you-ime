@@ -97,10 +97,10 @@ class RunWithYouRewriterTest : public ::testing::Test {
     composer::Composer composer;
     if (!raw.empty()) composer.InsertCharacter(raw);
     return ConversionRequestBuilder()
-        .SetRequestType(type)
         .SetComposer(composer)
         .SetContext(context)
         .SetConfig(config)
+        .SetRequestType(type)
         .Build();
   }
 
@@ -358,10 +358,10 @@ TEST_F(RunWithYouRewriterTest, NumberStyleSwitchesAndPrecedingText) {
   context.set_preceding_text("〒");
   composer::Composer composer;
   const ConversionRequest request = ConversionRequestBuilder()
-                                        .SetRequestType(ConversionRequest::CONVERSION)
                                         .SetComposer(composer)
                                         .SetContext(context)
                                         .SetConfig(config)
+                                        .SetRequestType(ConversionRequest::CONVERSION)
                                         .Build();
   Segments postal = OneSegment("1000001", {"1,000,001", "1000001"});
   rewriter_.Rewrite(request, &postal);

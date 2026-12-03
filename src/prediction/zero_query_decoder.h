@@ -72,6 +72,12 @@ class ZeroQueryDecoder {
   // Decodes and returns zero query results for the given request.
   std::vector<Result> Decode(const ConversionRequest& request) const;
 
+  // Run with you: only the "next word" candidates (continuation decoder),
+  // used on desktop where the other zero-query sources (suffix dictionary,
+  // numbers, weekdays) would add noise after every commit.
+  std::vector<Result> DecodeContinuationOnly(
+      const ConversionRequest& request) const;
+
  private:
   // Returns true if we add weekday zero query results.
   bool AggregateWeekdayZeroQuery(const ConversionRequest& request,

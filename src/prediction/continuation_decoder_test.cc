@@ -242,6 +242,45 @@ TEST_F(ContinuationDecoderTest, RecordCommitRemembersNormalInput) {
   EXPECT_GT(memory.Weight("小沢健二", ContinuationDecoder::NowSeconds()), 0.0);
 }
 
+// A live-conversion commit does not reach Finish(); the session records it.
+TEST_F(ContinuationDecoderTest, RecordDirectCommitRemembersAndSkipsPassword) {
+  {
+    TopicMemory memory;
+    const ContinuationDecoder decoder(&memory);
+    composer::Composer composer;
+    const ConversionRequest request =
+        ConversionRequestBuilder().SetComposer(composer).Build();
+    decoder.RecordDirectCommit(request, "大谷翔平の");
+    EXPECT_GT(memory.Weight("大谷翔平", ContinuationDecoder::NowSeconds()),
+              0.0);
+  }
+  {
+    TopicMemory memory;
+    const ContinuationDecoder decoder(&memory);
+    composer::Composer composer;
+    composer.SetInputFieldType(commands::Context::PASSWORD);
+    const ConversionRequest request =
+        ConversionRequestBuilder().SetComposer(composer).Build();
+    decoder.RecordDirectCommit(request, "秘密の合言葉");
+    EXPECT_EQ(memory.size(), 0);
+  }
+}
+
+// When RecordCommit already saw the text (a path that commits through the
+// converter and then directly), the second record is skipped.
+TEST_F(ContinuationDecoderTest, RecordDirectCommitSkipsJustRecordedText) {
+  TopicMemory first;
+  composer::Composer composer;
+  const ConversionRequest request =
+      ConversionRequestBuilder().SetComposer(composer).Build();
+  ContinuationDecoder(&first).RecordCommit(request, {Committed("札幌ドーム")});
+  TopicMemory second;
+  ContinuationDecoder(&second).RecordDirectCommit(request, "札幌ドーム");
+  EXPECT_EQ(second.size(), 0);
+  ContinuationDecoder(&second).RecordDirectCommit(request, "函館山");
+  EXPECT_GT(second.size(), 0);
+}
+
 TEST_F(ContinuationDecoderTest, RecordCommitSkipsPasswordFields) {
   TopicMemory memory;
   const ContinuationDecoder decoder(&memory);
