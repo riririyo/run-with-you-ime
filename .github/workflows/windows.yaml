@@ -149,7 +149,11 @@ jobs:
         env:
           ANDROID_NDK_HOME: ""
         run: |
-          bazelisk build --config release_build package
+          bazelisk build --config release_build package > ..\bazel.log 2>&1
+          set RWY_RC=%errorlevel%
+          type ..\bazel.log
+          if not "%RWY_RC%"=="0" python -I ..\.github\scripts\annotate_log.py ..\bazel.log
+          exit /b %RWY_RC%
 
       - name: upload Mozc64_x64.msi
         uses: actions/upload-artifact@v6
