@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "absl/strings/str_cat.h"
+#include "absl/strings/match.h"
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
 #include "base/clock.h"
@@ -1428,6 +1429,37 @@ std::string TakeLearnedNotice() {
   std::string out;
   out.swap(LearnedNoticeText());
   return out;
+}
+
+bool LooksLikeSecret(absl::string_view text) {
+  if (text.size() < 8) return false;
+  if (absl::StartsWith(text, "http://") || absl::StartsWith(text, "https://") ||
+      absl::StartsWith(text, "www.")) {
+    return false;
+  }
+  bool lower = false, upper = false, digit = false, symbol = false;
+  size_t at = 0;
+  for (const char c : text) {
+    const unsigned char u = static_cast<unsigned char>(c);
+    if (u >= 0x80 || u <= ' ') return false;  // Japanese or blanks: prose
+    if (c >= 'a' && c <= 'z') {
+      lower = true;
+    } else if (c >= 'A' && c <= 'Z') {
+      upper = true;
+    } else if (c >= '0' && c <= '9') {
+      digit = true;
+    } else {
+      symbol = true;
+      if (c == '@') ++at;
+    }
+  }
+  // name@example.com
+  if (at == 1 && text.find('.') != absl::string_view::npos && !upper &&
+      !digit) {
+    return false;
+  }
+  const int classes = lower + upper + digit + symbol;
+  return (lower || upper) && (digit || symbol) && classes >= 2;
 }
 
 }  // namespace mozc::prediction

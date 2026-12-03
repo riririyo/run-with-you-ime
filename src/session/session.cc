@@ -12136,7 +12136,8 @@ void Session::DecorateInlineCompletion(commands::Command* command) {
   }
   const bool typing =
       context_->state() == ImeContext::COMPOSITION ||
-      (context_->state() == ImeContext::CONVERSION && live_conversion_active_);
+      (context_->state() == ImeContext::CONVERSION &&
+       live_conversion_active_ && output->live_conversion());
   if (!typing) return;
   if (output->has_candidate_window() &&
       output->candidate_window().category() != commands::SUGGESTION) {

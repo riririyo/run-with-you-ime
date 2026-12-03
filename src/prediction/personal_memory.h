@@ -339,6 +339,13 @@ std::string NormalizeRomaji(absl::string_view romaji);
 std::string EscapeField(absl::string_view text);
 std::string UnescapeField(absl::string_view text);
 
+// True for a copied text that looks like a password, a key or a token
+// (ASCII without spaces, 8 characters or more, digits or symbols mixed with
+// letters). Such a text is never offered by itself after a commit; it is still
+// listed when the user asks for the copy history ("こぴー"). Web addresses
+// and e-mail addresses are not treated as secrets.
+bool LooksLikeSecret(absl::string_view text);
+
 // sakiyomi: the one-line "覚えました" notice, waiting for the session to put
 // it into the output (Output.notice). Only the latest one is kept.
 void SetLearnedNotice(absl::string_view text);

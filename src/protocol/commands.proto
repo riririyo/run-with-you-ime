@@ -1633,10 +1633,10 @@ message Output {
   // sakiyomi: the gray text appended to the preedit (the same text as the
   // trailing Preedit.Segment with is_inline_completion), so that the client
   // can remove it when the application ends the composition.
-  optional string inline_completion = 1001;
+  optional string inline_completion = 2001;
   // sakiyomi: a short notice to show for a moment without taking the focus,
   // for example "覚えました：かのじょ → 彼女（slack.exe）".
-  optional string notice = 1002;
+  optional string notice = 2002;
 
   reserved 19;  // Deprecated storage_entry
   reserved 20;  // Deprecated cloud_sync_status

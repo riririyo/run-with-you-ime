@@ -37,6 +37,18 @@
 namespace mozc::prediction {
 namespace {
 
+TEST(LooksLikeSecretTest, PasswordsAndTokensButNotProse) {
+  EXPECT_TRUE(LooksLikeSecret("hunter2hunter2"));
+  EXPECT_TRUE(LooksLikeSecret("Xk9#mQ2!vL"));
+  EXPECT_TRUE(LooksLikeSecret("sk-abcdefghijklmnop"));
+  EXPECT_FALSE(LooksLikeSecret("短い日本語のメモ"));
+  EXPECT_FALSE(LooksLikeSecret("hello world 123"));
+  EXPECT_FALSE(LooksLikeSecret("abc123"));  // short
+  EXPECT_FALSE(LooksLikeSecret("https://example.com/a?b=1"));
+  EXPECT_FALSE(LooksLikeSecret("name@example.com"));
+  EXPECT_FALSE(LooksLikeSecret("meetingroom"));  // letters only
+}
+
 TEST(AppConversionMemoryTest, AppliesAfterTwoChoicesPerApplication) {
   AppConversionMemory memory;
   // Slack: ito -> 伊藤 twice. Discord: 伊東 twice.

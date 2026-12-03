@@ -481,6 +481,8 @@ std::string ContinuationDecoder::CopiedTextSuggestion(
       CopyHistory::Global().RecentItem(now_seconds, kTopicSeconds);
   if (copied.empty() || Util::CharsLen(copied) > kMaxChars) return "";
   if (copied.find('\n') != std::string::npos) return "";
+  // Never show something that looks like a password by itself.
+  if (LooksLikeSecret(copied)) return "";
   if (!history.empty() && history.find(copied) != absl::string_view::npos) {
     return "";
   }
