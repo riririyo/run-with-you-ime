@@ -841,7 +841,7 @@ ConfigDialog::ConfigDialog()
   QObject::connect(copy_pins_edit_, &QPlainTextEdit::textChanged, this,
                    [rwy_changed]() { rwy_changed(); });
   rwy_page_layout->addStretch(1);
-  configDialogTabWidget->addTab(rwy_page, QStringLiteral("Run with you"));
+  configDialogTabWidget->addTab(rwy_page, QStringLiteral("sakiyomi"));
   rwy_page_ = rwy_page;
   rwy_page_layout_ = rwy_page_layout;
   // "mozc_tool --mode=config_dialog --config_tab=run_with_you" (language bar
@@ -3895,10 +3895,10 @@ class ConversionStatusPreviewWidget final : public QWidget {
     const double cell_width = (width() - 20.0) / columns;
     const double cell_height = (height() - 12.0) / rows;
     const QString labels[4] = {
-        StatusUiText("Reading", "入力中"), QStringLiteral("Run with you"),
+        StatusUiText("Reading", "入力中"), QStringLiteral("sakiyomi"),
         StatusUiText("Zenz processing", "Zenz処理中"),
         StatusUiText("Zenz applied", "Zenz適用済み")};
-    const char* words[4] = {"入力中", "Run with you", "Zenz…", "Zenz"};
+    const char* words[4] = {"入力中", "sakiyomi", "Zenz…", "Zenz"};
     const char* symbols[4] = {"あ", "M", "…", "Z"};
     const uint32_t colors[4] = {
         style_.reading_color(), style_.mozc_color(),
@@ -9852,7 +9852,7 @@ void ConfigDialog::LoadRunWithYouFiles() {
 void ConfigDialog::SaveRunWithYouFiles() const {
   // my_info.tsv: reading <TAB> value <TAB> label.
   std::string info =
-      "# Run with you: my information (reading<TAB>value<TAB>label).\n"
+      "# sakiyomi: my information (reading<TAB>value<TAB>label).\n"
       "# Edit it in the settings dialog. Used only on this PC.\n";
   bool any = false;
   for (int r = 0; r < my_info_table_->rowCount(); ++r) {
@@ -9882,7 +9882,7 @@ void ConfigDialog::SaveRunWithYouFiles() const {
 
   // copy_pins.tsv: one pinned text per line.
   std::string pins =
-      "# Run with you: pinned copy-history items (one per line).\n";
+      "# sakiyomi: pinned copy-history items (one per line).\n";
   bool any_pin = false;
   for (const QString& line :
        copy_pins_edit_->toPlainText().split(QLatin1Char('\n'))) {

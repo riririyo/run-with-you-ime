@@ -139,7 +139,7 @@ int ClampWeight(int w) {
 
 std::string SuppressDataLocked(const State& s) {
   std::string out =
-      "# Run with you: words you told the IME to stop suggesting after a "
+      "# sakiyomi: words you told the IME to stop suggesting after a "
       "word.\n# One word per line. Delete a line (or this file) to get the "
       "word back.\n";
   for (const std::string& w : s.suppressed) absl::StrAppend(&out, w, "\n");
@@ -148,7 +148,7 @@ std::string SuppressDataLocked(const State& s) {
 
 std::string LearnedDataLocked(const State& s) {
   std::string out =
-      "# Run with you: what the IME learned from your choices. Delete this "
+      "# sakiyomi: what the IME learned from your choices. Delete this "
       "file to reset.\n"
       "# meta<TAB>commits<TAB>number of commits (statistics only)\n"
       "# learn<TAB>after-word<TAB>suggested word<TAB>weight<TAB>ignored in a "

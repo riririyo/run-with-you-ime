@@ -120,7 +120,7 @@ std::wstring StatusText(ConversionDisplayStatus state,
     }
   }
   switch (state) {
-    case ConversionDisplayStatus::kMozc: return L"Run with you";
+    case ConversionDisplayStatus::kMozc: return L"sakiyomi";
     case ConversionDisplayStatus::kZenzPending: return L"Zenz…";
     case ConversionDisplayStatus::kZenz: return L"Zenz";
     case ConversionDisplayStatus::kReading: return L"入力中";

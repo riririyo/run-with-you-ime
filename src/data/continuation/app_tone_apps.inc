@@ -1,6 +1,6 @@
 // Run with you: application executable name (lower case) -> tone.
 // General-purpose data, no user data. Users can add or override rows in
-// <user profile>/app_tone_user.tsv (see RUN_WITH_YOU.md).
+// <user profile>/app_tone_user.tsv (see SAKIYOMI.md).
 // Tones: polite, casual, instruction. Anything else is the default tone.
 {"slack.exe", "polite"},
 {"ms-teams.exe", "polite"},

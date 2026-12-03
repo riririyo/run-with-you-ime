@@ -1,4 +1,10 @@
-# Run with you
+# sakiyomi
+
+(Formerly "Run with you". Only the shown name changed: the internal
+identifiers - CLSID, UpgradeCode, profile folder, setting keys
+`run_with_you_*`, file names such as `continuation_learned.tsv`, the tool
+folder `tools/run_with_you/` and the repository name - are unchanged, so
+existing settings and learned data are kept.)
 
 Mozkey (a fork of Google Mozc with the Zenz context model) with an added
 "next word" feature. When you commit a word, the next likely words are already
@@ -19,7 +25,7 @@ text that Mozc itself received.
 | Windows client: exe name, browser caption, InputScope (e-mail / URL / number / telephone) | `src/win32/tip/tip_application_info.{h,cc}`, `tip_surrounding_text.{h,cc}`, `tip_keyevent_handler.cc`; new `Context` fields `application_exe_name`, `foreground_window_title`, `non_prose_input_field` in `src/protocol/commands.proto` |
 | Hooks | `zero_query_decoder.cc` (adds up to 4 candidates after a commit), `predictor.cc` (`Finish` records the commit), `dictionary_predictor.cc` (up to 300 cost bonus for topic words while typing kana) |
 | Windows defaults | `src/session/session_handler.cc` (zero-query suggestion on), `src/data/keymap/{ms-ime,atok,kotoeri}.tsv` (`ZeroQuerySuggestion` Down / Tab = PredictAndConvert) |
-| Display name "Run with you" (strings only) | `src/win32/tip/tip_resource.rc`, `src/win32/installer/installer_oss_64bit.wxs` |
+| Display name "sakiyomi" (strings only) | `src/win32/tip/tip_resource.rc`, `src/win32/installer/installer_oss_64bit.wxs` |
 | Unit tests | `src/prediction/topic_memory_test.cc`, `src/prediction/continuation_decoder_test.cc` |
 | Level-up tool (your own AI chat history -> personal table) | `tools/run_with_you/levelup.py` |
 | Settings, "never show again", feedback learning | `src/prediction/continuation_user.{h,cc}`, `src/protocol/config.proto` (`run_with_you_continuation`), `src/gui/config_dialog/config_dialog.{h,cc}`, `src/prediction/predictor.cc` (delete-candidate hook) |
@@ -113,7 +119,7 @@ costs attention, people want to be able to say "not this", and the IME must not
 make everyone write the same way. What changed:
 
 1. **On / off.** Setting `run_with_you_continuation` (config dialog, Dictionary
-   tab, "Run with you（続きの予測）"; default on). Off means plain Mozkey: no
+   tab, "sakiyomi（続きの予測）"; default on). Off means plain Mozkey: no
    continuation candidates, nothing remembered, no typing boost, and on Windows
    the zero-query suggestion is switched off as well. The setting is also the
    "pause" (switch it off, switch it on later).
@@ -257,7 +263,7 @@ personal data. `--user-dictionary` also writes a Mozc dictionary import file
    disabled), a left click shows the menu while disabled, and the owner window
    falls back to the active / foreground window. New menu entries: "Run with
    you の設定", "コピー履歴", "自分の情報（メアドなど）", "単語登録" (the first
-   three open the "Run with you" tab of the settings dialog:
+   three open the "sakiyomi" tab of the settings dialog:
    `mozc_tool --mode=config_dialog --config_tab=run_with_you`).
 3. **First category removed** (setting, data, code, tests;
    `run_with_you_category` is a reserved proto field).
@@ -273,7 +279,7 @@ window is drawn when there is no composition (the code path is the same one
 that draws suggestions, but only compiled); Ctrl+1/2/3 can clash with
 application shortcuts (browser tab switching) only while the list is visible.
 
-### Stage 2: light helpers (each has its own setting, all in the "Run with you" tab)
+### Stage 2: light helpers (each has its own setting, all in the "sakiyomi" tab)
 Rule kept from the user's request: the live conversion and the Zenz correction
 are not touched (defaults, delays, speed). Nothing below runs a model, and the
 work is done at commit time or is a few table lookups; the only per-keystroke
@@ -356,7 +362,7 @@ Details worth knowing
   and the notice "覚えました：saiyop → 最初（打ち間違い）" is prepared once.
   Not covered: words outside the list, slips of more than two keystrokes.
 - **Name shown in the typing-state indicator** (renderer status window and its
-  preview in the settings) now reads "Run with you" instead of "Mozc"; the
+  preview in the settings) now reads "sakiyomi" instead of "Mozc"; the
   internal names (`kMozc`, `mozc_color`, process names) are unchanged.
 - **Not built:** a viewer for the (RAM-only) copy history in the settings
   dialog; the dialog manages the pinned items. Type `こぴー` to see the list.
@@ -366,7 +372,7 @@ Details worth knowing
 ## How to try it (Windows 10 1809 or later, x64)
 1. Download the `Mozc64_x64.msi` artifact of the latest "CI for Windows" run and
    install it (it replaces Mozkey: the product identifiers are unchanged on
-   purpose; only the shown name is "Run with you").
+   purpose; only the shown name is "sakiyomi").
 2. In Notepad, type "おざわけんじの" and convert to "小沢健二の", press Enter.
    The next candidates (アルバム, 音楽活動, 出演, シングル) should appear under
    the cursor. Down or Tab selects, Enter commits.
@@ -386,7 +392,7 @@ Details worth knowing
    open the candidates: they follow the sentence, not only the last word.
 8. In an e-mail address or URL field (for example the address bar of a
    browser) no continuation candidates appear.
-9. Switch off: in the Run with you settings (Dictionary tab) untick "確定した
+9. Switch off: in the sakiyomi settings (Dictionary tab) untick "確定した
    あとに、続きの言葉を先に出す" and apply: after a commit nothing is offered.
 10. Remove one candidate: after "小沢健二の" is committed, focus a candidate
     with Down and press Ctrl+Delete: it is gone and does not come back

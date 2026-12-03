@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Run with you "level up": make a personal table from your own AI chat history.
+"""sakiyomi "level up": make a personal table from your own AI chat history.
 
 Everything happens on your PC. Nothing is uploaded, and the output must never
 be committed to a repository (the script refuses to write inside a git
@@ -237,7 +237,7 @@ def main():
     rows, seen = build(texts, args.min_count)
     out_tsv = os.path.join(args.out, 'continuation_personal.tsv')
     with open(out_tsv, 'w', encoding='utf-8', newline='\n') as f:
-        f.write('# Run with you personal table. Do not share or commit this file.\n')
+        f.write('# sakiyomi personal table. Do not share or commit this file.\n')
         for r in rows:
             f.write('%s\t%s\t%s\t%d\n' % r)
     n_dict = 0

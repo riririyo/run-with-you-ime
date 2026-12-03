@@ -348,7 +348,7 @@ void AppConversionMemory::Clear() {
 std::string AppConversionMemory::Serialize() const {
   std::lock_guard<std::mutex> lock(mutex_);
   std::string out =
-      "# Run with you: which candidate you chose in which application.\n"
+      "# sakiyomi: which candidate you chose in which application.\n"
       "# app<TAB>reading<TAB>chosen text<TAB>count<TAB>last time (unix s)\n"
       "# Delete this file (or a line) to forget. Used only on this PC.\n";
   for (const auto& [k, values] : rows_) {
@@ -650,7 +650,7 @@ std::vector<std::string> CopyHistory::ItemsForTopic(
 std::string CopyHistory::SerializePins() const {
   std::lock_guard<std::mutex> lock(mutex_);
   std::string out =
-      "# Run with you: pinned copy-history items (only pinned ones are saved).\n"
+      "# sakiyomi: pinned copy-history items (only pinned ones are saved).\n"
       "# One text per line, tab and newline written as \\t and \\n.\n";
   for (const Item& item : items_) {
     if (item.pinned) absl::StrAppend(&out, EscapeField(item.text), "\n");
@@ -1022,7 +1022,7 @@ std::string NumberStylePrefs::Describe() const {
 std::string NumberStylePrefs::Serialize() const {
   std::lock_guard<std::mutex> lock(mutex_);
   std::string out =
-      "# Run with you: number style learned per application.\n"
+      "# sakiyomi: number style learned per application.\n"
       "# app<TAB>comma score<TAB>full-width score (3 or more / -3 or less = "
       "applied)\n# Delete this file to forget.\n";
   for (const auto& [app, s] : apps_) {
@@ -1255,7 +1255,7 @@ size_t TypoLearned::size() const {
 std::string TypoLearned::Serialize() const {
   std::lock_guard<std::mutex> lock(mutex_);
   std::string out =
-      "# Run with you: typing slips you corrected (typed romaji, word, times).\n"
+      "# sakiyomi: typing slips you corrected (typed romaji, word, times).\n"
       "# Only words of the built-in list are kept. Delete this file to forget.\n";
   for (const auto& [key, values] : pairs_) {
     for (const auto& [value, count] : values) {

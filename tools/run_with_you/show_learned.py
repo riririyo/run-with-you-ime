@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Run with you: show (and reset) what the IME learned about you.
+"""sakiyomi: show (and reset) what the IME learned about you.
 
   python3 -I show_learned.py                 show everything, readable
   python3 -I show_learned.py --dir DIR       use another profile folder
