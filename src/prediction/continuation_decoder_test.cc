@@ -392,6 +392,37 @@ TEST_F(ContinuationDecoderTest, BrowserTitleIsOnlyUsedForTheTone) {
   EXPECT_EQ(cc.app, "chrome.exe");
 }
 
+TEST_F(ContinuationDecoderTest, BrowserTitleKeywordsOfSocialAndWorkSites) {
+  const auto tone = [](const char* title) {
+    return AppTone::Resolve("chrome.exe", title);
+  };
+  // Social / video sites: casual. "/ X" and "- YouTube" style endings.
+  EXPECT_EQ(tone("ホーム / X - Google Chrome"), Tone::kCasual);
+  EXPECT_EQ(tone("Home / X"), Tone::kCasual);
+  EXPECT_EQ(tone("猫の動画 - YouTube - Google Chrome"), Tone::kCasual);
+  EXPECT_EQ(tone("Instagram"), Tone::kCasual);
+  EXPECT_EQ(tone("スレッズ"), Tone::kCasual);
+  EXPECT_EQ(tone("Threads • ホーム"), Tone::kCasual);
+  EXPECT_EQ(tone("TikTok - Make Your Day"), Tone::kCasual);
+  EXPECT_EQ(tone("Discord | #general"), Tone::kCasual);
+  EXPECT_EQ(tone("Facebook"), Tone::kCasual);
+  // Work tools: polite.
+  EXPECT_EQ(tone("議事録 - Google ドキュメント"), Tone::kPolite);
+  EXPECT_EQ(tone("Untitled document - Google Docs"), Tone::kPolite);
+  EXPECT_EQ(tone("週報 | Notion"), Tone::kPolite);
+  EXPECT_EQ(tone("Backlog - Project"), Tone::kPolite);
+  EXPECT_EQ(tone("Chatwork"), Tone::kPolite);
+  EXPECT_EQ(tone("Slack | general | Acme"), Tone::kPolite);
+  // Chat with an AI: instruction.
+  EXPECT_EQ(tone("Claude"), Tone::kInstruction);
+  EXPECT_EQ(tone("ChatGPT"), Tone::kInstruction);
+  EXPECT_EQ(tone("Gemini"), Tone::kInstruction);
+  EXPECT_EQ(tone("Microsoft Copilot"), Tone::kInstruction);
+  // A lone "x" in a title (not "/ X") and look-alike words stay default.
+  EXPECT_EQ(tone("Matrix x86 manual"), Tone::kDefault);
+  EXPECT_EQ(tone("Online shop"), Tone::kDefault);
+}
+
 TEST_F(ContinuationDecoderTest, PoliteApplicationRaisesPoliteClosings) {
   TopicMemory memory;
   const ContinuationDecoder decoder(&memory);
@@ -907,72 +938,6 @@ TEST_F(ContinuationDecoderTest, OwnWordsComeBeforeCommonWords) {
   ASSERT_TRUE(Has(mixed, "ツアー"));
   // ... but it is the user's own word, so it ranks higher.
   EXPECT_LT(IndexOf(mixed, "自作の語"), IndexOf(mixed, "ツアー"));
-}
-
-TEST_F(ContinuationDecoderTest, FirstCategoryFadesWithUse) {
-  TopicMemory memory;
-  const ContinuationDecoder decoder(&memory);
-  SetPersonalData(
-      "assoc\tテストアンカー\t授業\t30\n"
-      "assoc\tテストアンカー\t旅行\t30\n");
-  EXPECT_TRUE(InCategory(1, "授業"));
-  EXPECT_FALSE(InCategory(2, "授業"));
-  EXPECT_FALSE(InCategory(0, "授業"));
-  EXPECT_TRUE(InCategory(2, "会議"));
-  EXPECT_TRUE(InCategory(3, "バグ"));
-  const auto score_of = [&](int category, const std::string& word) {
-    ContinuationContext context;
-    context.category = category;
-    for (const auto& [w, s] : All(decoder, "テストアンカーの", context)) {
-      if (w == word) return s;
-    }
-    return -1.0;
-  };
-  const double base = score_of(0, "授業");
-  ASSERT_GT(base, 0.0);
-  // No category: no effect at any time.
-  ContinuationUser::SetCommitCount(0);
-  EXPECT_DOUBLE_EQ(score_of(0, "授業"), base);
-  // Student category, new user: a small lift for its words only.
-  const double fresh = score_of(1, "授業");
-  EXPECT_GT(fresh, base);
-  EXPECT_LE(fresh - base, ContinuationDecoder::kCategoryBonus + 1e-9);
-  EXPECT_DOUBLE_EQ(score_of(1, "旅行"), base);
-  // It fades with the number of commits and is gone at 1000.
-  ContinuationUser::SetCommitCount(500);
-  const double half = score_of(1, "授業");
-  EXPECT_GT(half, base);
-  EXPECT_LT(half, fresh);
-  EXPECT_NEAR(half - base, (fresh - base) / 2, 1e-9);
-  ContinuationUser::SetCommitCount(1000);
-  EXPECT_DOUBLE_EQ(score_of(1, "授業"), base);
-  ContinuationUser::SetCommitCount(5000);
-  EXPECT_DOUBLE_EQ(score_of(1, "授業"), base);
-  EXPECT_DOUBLE_EQ(ContinuationUser::CategoryFactor(), 0.0);
-}
-
-TEST_F(ContinuationDecoderTest, CategoryComesFromTheConfig) {
-  SetPersonalData(
-      "assoc\tテストアンカー\t試験\t30\n"
-      "assoc\tテストアンカー\t旅行\t30\n");
-  composer::Composer composer;
-  const ContinuationDecoder decoder;
-  config::Config student;
-  student.set_run_with_you_category(1);
-  const auto order = [&](const config::Config& config) {
-    const std::vector<Result> results = decoder.Decode(
-        RequestWith("", "テストアンカーの", config, composer));
-    std::vector<std::string> values;
-    for (const Result& r : results) values.push_back(r.value);
-    return values;
-  };
-  const auto with_student = order(student);
-  ASSERT_GE(with_student.size(), 2);
-  EXPECT_EQ(with_student[0], "試験");
-  // Without it the tie is broken by the word order (旅行 < 試験 in UTF-8).
-  const auto none = order(config::Config());
-  ASSERT_GE(none.size(), 2);
-  EXPECT_NE(none[0], "試験");
 }
 
 TEST_F(ContinuationDecoderTest, SwitchedOffGivesPlainBehavior) {

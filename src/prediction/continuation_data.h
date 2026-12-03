@@ -65,11 +65,6 @@ size_t PersonalSize();
 // IME prefers the user's own words to the common ones.
 bool IsPersonalWord(absl::string_view word);
 
-// The optional first category (a light preset): 1 = student, 2 = work in
-// general, 3 = engineer; 0 = none. True when `word` belongs to the category's
-// small word list (data/continuation/category_words.inc).
-bool InCategory(int category, absl::string_view word);
-
 // Number of entries; for tests.
 size_t AssocSize();
 size_t FlowSize();

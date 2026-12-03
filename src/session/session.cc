@@ -2892,6 +2892,10 @@ bool Session::ExecutePrecompositionCommand(
       return EditCancelAndIMEOff(command);
     case keymap::PrecompositionState::COMMIT_FIRST_SUGGESTION:
       return CommitFirstSuggestion(command);
+    case keymap::PrecompositionState::COMMIT_SUGGESTION_2:
+      return CommitSuggestionAt(1, command);
+    case keymap::PrecompositionState::COMMIT_SUGGESTION_3:
+      return CommitSuggestionAt(2, command);
     case keymap::PrecompositionState::PREDICT_AND_CONVERT:
       return PredictAndConvert(command);
 
@@ -9695,6 +9699,16 @@ bool Session::CommitInternal(commands::Command* command,
   SetSessionState(ImeContext::PRECOMPOSITION, context_.get());
 
   if (trigger_zero_query_suggest) {
+    // Run with you: the client read the preceding text before this key, so
+    // pass on what was just committed (see just_committed_text_).
+    {
+      commands::Output committed_output;
+      context_->converter().FillOutput(context_->composer(),
+                                       &committed_output);
+      if (committed_output.has_result()) {
+        just_committed_text_ = committed_output.result().value();
+      }
+    }
     Suggest(command->input());
   }
 
@@ -9753,6 +9767,10 @@ bool Session::CommitHead(size_t count, commands::Command* command) {
 }
 
 bool Session::CommitFirstSuggestion(commands::Command* command) {
+  return CommitSuggestionAt(0, command);
+}
+
+bool Session::CommitSuggestionAt(int index, commands::Command* command) {
   const bool active_live_suggestion =
       context_->state() == ImeContext::CONVERSION && live_conversion_active_ &&
       live_conversion_from_composition_ &&
@@ -9767,6 +9785,11 @@ bool Session::CommitFirstSuggestion(commands::Command* command) {
   // Never mutate either owner until the displayed suggestion has committed.
   const bool has_live_snapshot =
       live_conversion_pending_ || active_live_suggestion;
+  // Run with you: the numbered selection is only for the candidates shown
+  // right after a commit; it never touches the live conversion snapshot.
+  if (index > 0 && has_live_snapshot) {
+    return DoNothing(command);
+  }
   auto preserve_output_on_failure = [&]() {
     if (!has_live_snapshot) {
       return DoNothing(command);
@@ -9815,10 +9838,9 @@ bool Session::CommitFirstSuggestion(commands::Command* command) {
     return preserve_output_on_failure();
   }
   auto committed_context = std::make_unique<ImeContext>(*suggestion_context);
-  constexpr int kFirstIndex = 0;
   size_t committed_key_size = 0;
   if (!committed_context->mutable_converter()->CommitSuggestionByIndex(
-          kFirstIndex, committed_context->composer(),
+          index, committed_context->composer(),
           command->input().context(), &committed_key_size)) {
     return preserve_output_on_failure();
   }
@@ -9948,6 +9970,10 @@ void Session::CommitStringDirectly(absl::string_view key,
   // Get suggestion if zero_query_suggestion is set.
   // zero_query_suggestion is usually set where the client is a mobile.
   if (context_->GetRequest().zero_query_suggestion()) {
+    // Run with you: the converter history is empty after a direct commit and
+    // the client's preceding text was read before this key, so tell the
+    // suggestion what was just committed.
+    just_committed_text_.assign(preedit.data(), preedit.size());
     Suggest(command->input());
   }
 
@@ -10034,6 +10060,18 @@ bool ShouldSuppressShiftedAsciiAutoSuggestion(
 bool Session::Suggest(const commands::Input& input) {
   composition_holds_passive_suggestion_ = false;
 
+  // Run with you: see just_committed_text_.
+  std::string just_committed = std::move(just_committed_text_);
+  just_committed_text_.clear();
+  commands::Context patched_context;
+  const commands::Context* suggest_context = &input.context();
+  if (!just_committed.empty() && context_->composer().GetLength() == 0) {
+    patched_context = input.context();
+    patched_context.set_preceding_text(
+        absl::StrCat(patched_context.preceding_text(), just_committed));
+    suggest_context = &patched_context;
+  }
+
   if (SuppressSuggestion(input)) {
     return false;
   }
@@ -10064,11 +10102,11 @@ bool Session::Suggest(const commands::Input& input) {
         context_->converter().conversion_preferences();
     conversion_preferences.request_suggestion = input.request_suggestion();
     return context_->mutable_converter()->Suggest(
-        context_->composer(), input.context(), conversion_preferences);
+        context_->composer(), *suggest_context, conversion_preferences);
   }
 
   return context_->mutable_converter()->Suggest(context_->composer(),
-                                                input.context());
+                                                *suggest_context);
 }
 
 bool Session::CaptureVisiblePassiveSuggestionSnapshot(

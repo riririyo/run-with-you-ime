@@ -1031,7 +1031,6 @@ mozc_cc_library(
         "continuation_data.cc",
         "//data/continuation:continuation_assoc.inc",
         "//data/continuation:continuation_flow.inc",
-        "//data/continuation:category_words.inc",
     ],
     hdrs = ["continuation_data.h"],
     visibility = ["//:__subpackages__"],

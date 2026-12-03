@@ -32,7 +32,7 @@
 // Everything here is small, local, and readable by a person:
 //   continuation_suppress.tsv  words the user removed ("never show again")
 //   continuation_learned.tsv   what was chosen / ignored, and the number of
-//                              commits (used to fade out the first category)
+//                              commits (statistics only)
 // both in the Mozc user profile directory. Delete a file to reset it.
 //
 // Nothing about the text the user types is stored. A row only names a word
@@ -65,8 +65,6 @@ class ContinuationUser {
   static constexpr double kScorePerWeight = 0.1;
   // Remembered "shown" sets expire after this many seconds.
   static constexpr int64_t kShownExpireSeconds = 10 * 60;
-  // The first-category boost reaches 0 after this many commits.
-  static constexpr int64_t kCategoryFadeCommits = 1000;
 
   // ---- suppression list (continuation_suppress.tsv) ----
   static bool IsSuppressed(absl::string_view word);
@@ -100,11 +98,9 @@ class ContinuationUser {
   static std::string LearnedData();
   static size_t LearnedSize();
 
-  // ---- number of commits (fades the first-category boost) ----
+  // ---- number of commits (statistics only) ----
   static int64_t CommitCount();
   static void SetCommitCount(int64_t count);
-  // 1.0 for a new user, 0.0 from kCategoryFadeCommits on.
-  static double CategoryFactor();
 
   // ---- files ----
   // Loads both files when they exist or changed (at most once a minute) and

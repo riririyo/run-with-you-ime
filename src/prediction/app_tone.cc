@@ -102,9 +102,13 @@ bool TitleHasKeyword(absl::string_view title, absl::string_view keyword) {
   size_t pos = 0;
   while ((pos = title.find(keyword, pos)) != absl::string_view::npos) {
     if (!whole_word) return true;
-    const bool left_ok = pos == 0 || !IsAsciiAlnum(title[pos - 1]);
+    // The boundary is only checked on a side where the keyword itself starts /
+    // ends with a letter or digit (" / x" and "- youtube" may follow letters).
+    const bool left_ok = pos == 0 || !IsAsciiAlnum(keyword.front()) ||
+                         !IsAsciiAlnum(title[pos - 1]);
     const size_t end = pos + keyword.size();
-    const bool right_ok = end >= title.size() || !IsAsciiAlnum(title[end]);
+    const bool right_ok = end >= title.size() || !IsAsciiAlnum(keyword.back()) ||
+                          !IsAsciiAlnum(title[end]);
     if (left_ok && right_ok) return true;
     ++pos;
   }

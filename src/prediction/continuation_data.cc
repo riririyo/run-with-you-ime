@@ -62,16 +62,6 @@ constexpr Entry kFlow[] = {
 #include "data/continuation/continuation_flow.inc"
 };
 
-// {category number, word}: 1 student, 2 work, 3 engineer.
-struct CategoryRow {
-  int category;
-  const char* word;
-};
-
-constexpr CategoryRow kCategoryWords[] = {
-#include "data/continuation/category_words.inc"
-};
-
 template <size_t N>
 ContinuationRow Lookup(const Entry (&table)[N], absl::string_view key) {
   ContinuationRow row;
@@ -196,14 +186,6 @@ bool IsPersonalWord(absl::string_view word) {
   PersonalData& data = Personal();
   std::lock_guard<std::mutex> lock(data.mutex);
   return !data.words.empty() && data.words.find(word) != data.words.end();
-}
-
-bool InCategory(int category, absl::string_view word) {
-  if (category <= 0) return false;
-  for (const CategoryRow& row : kCategoryWords) {
-    if (row.category == category && word == row.word) return true;
-  }
-  return false;
 }
 
 void ClearPersonalData() { SetPersonalData(""); }

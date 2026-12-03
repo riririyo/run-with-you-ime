@@ -692,6 +692,10 @@ void KeyMapManager::InitCommandData() {
                                 PrecompositionState::CANCEL_AND_IME_OFF);
   RegisterPrecompositionCommand("CommitFirstSuggestion",
                                 PrecompositionState::COMMIT_FIRST_SUGGESTION);
+  RegisterPrecompositionCommand("CommitSuggestion2",
+                                PrecompositionState::COMMIT_SUGGESTION_2);
+  RegisterPrecompositionCommand("CommitSuggestion3",
+                                PrecompositionState::COMMIT_SUGGESTION_3);
   RegisterPrecompositionCommand("PredictAndConvert",
                                 PrecompositionState::PREDICT_AND_CONVERT);
 

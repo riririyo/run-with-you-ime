@@ -63,8 +63,6 @@ struct ContinuationContext {
   Tone tone = Tone::kDefault;
   // Text after the cursor, when the application exposes it.
   std::string following_text;
-  // The optional first category (0 none, 1 student, 2 work, 3 engineer).
-  int category = 0;
   // Candidates scoring below max(this, the built-in threshold) are not shown.
   double min_score = 0.0;
   // 0 = the built-in limit.
@@ -83,8 +81,6 @@ class ContinuationDecoder {
   // than the common words of the general table.
   static constexpr double kPersonalFactor = 1.4;
   static constexpr double kChosenWordBonus = 0.1;
-  // The first-category lift (score points, at the very start).
-  static constexpr double kCategoryBonus = 0.25;
   // Without a word the user has just typed, only this many may be added.
   static constexpr size_t kMaxTopicOnlyResults = 2;
   // The largest cost reduction (in Mozc cost units) given to a kana-typing

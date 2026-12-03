@@ -273,6 +273,10 @@ std::string GetMozcToolCommand(TipLangBarCallback::ItemId menu_id) {
     case TipLangBarCallback::kWordRegister:
       // Open the word register dialog.
       return "word_register_dialog";
+    case TipLangBarCallback::kCopyHistory:
+    case TipLangBarCallback::kMyInfo:
+      // Run with you: open the "Run with you" tab of the settings dialog.
+      return "config_dialog --config_tab=run_with_you";
     case TipLangBarCallback::kAbout:
       // Open the about dialog.
       return "about_dialog";
@@ -994,6 +998,8 @@ class TipTextServiceImpl
       case TipLangBarCallback::kProperty:
       case TipLangBarCallback::kDictionary:
       case TipLangBarCallback::kWordRegister:
+      case TipLangBarCallback::kCopyHistory:
+      case TipLangBarCallback::kMyInfo:
       case TipLangBarCallback::kAbout:
         return SpawnTool(GetMozcToolCommand(menu_id));
       case TipLangBarCallback::kHelp:

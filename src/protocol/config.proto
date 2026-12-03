@@ -261,9 +261,8 @@ message Config {
   // When false the IME behaves like plain Mozkey: nothing is offered,
   // remembered or boosted.
   optional bool run_with_you_continuation = 1069 [default = true];
-  // Optional first category, a light preset that fades out after about 1000
-  // commits: 0 = none, 1 = student, 2 = work in general, 3 = engineer.
-  optional uint32 run_with_you_category = 1070 [default = 0];
+  // Removed: the first category (field 1070). Do not reuse the number.
+  reserved 1070;
 
   // The style of candidate selection shortcut.
   // Note that if the current Request has SpecialRomajiTable (== the keyevent

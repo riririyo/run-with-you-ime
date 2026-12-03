@@ -189,7 +189,6 @@ TEST_F(ContinuationBenchTest, DecodeAndRecordStayWithinTheBudget) {
 
   composer::Composer composer;
   config::Config config;
-  config.set_run_with_you_category(3);
   const ContinuationDecoder decoder;
   std::vector<ConversionRequest> requests;
   for (const Case& c : cases) {

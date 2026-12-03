@@ -58,6 +58,9 @@
 #endif  // _WIN32
 
 ABSL_FLAG(std::string, mode, "about_dialog", "mozc_tool mode");
+// Run with you: opens the config dialog on its "Run with you" tab.
+ABSL_FLAG(std::string, config_tab, "",
+          "tab of the config dialog to open (run_with_you)");
 ABSL_FLAG(std::string, windows_ime_icon_style, "default",
           "Windows IME icon style for internal TSF profile icon update");
 ABSL_DECLARE_FLAG(std::string, error_type);
@@ -306,6 +309,10 @@ int RunMozcTool(int argc, char *argv[]) {
 #endif  // _WIN32
 
   if (absl::GetFlag(FLAGS_mode) == "config_dialog") {
+    if (!absl::GetFlag(FLAGS_config_tab).empty()) {
+      qputenv("RUN_WITH_YOU_CONFIG_TAB",
+              QByteArray::fromStdString(absl::GetFlag(FLAGS_config_tab)));
+    }
     return RunConfigDialog(argc, argv);
   } else if (absl::GetFlag(FLAGS_mode) == "dictionary_tool") {
     return RunDictionaryTool(argc, argv);

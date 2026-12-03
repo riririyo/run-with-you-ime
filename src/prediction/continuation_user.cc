@@ -150,7 +150,7 @@ std::string LearnedDataLocked(const State& s) {
   std::string out =
       "# Run with you: what the IME learned from your choices. Delete this "
       "file to reset.\n"
-      "# meta<TAB>commits<TAB>number of commits (fades the first category)\n"
+      "# meta<TAB>commits<TAB>number of commits (statistics only)\n"
       "# learn<TAB>after-word<TAB>suggested word<TAB>weight<TAB>ignored in a "
       "row<TAB>chosen\n"
       "# weight above 0: you chose it. At or below -2 it is not suggested "
@@ -391,7 +391,7 @@ size_t ContinuationUser::LearnedSize() {
   return s.learned.size();
 }
 
-// ---- commits / category ----
+// ---- commits ----
 
 // static
 int64_t ContinuationUser::CommitCount() {
@@ -405,13 +405,6 @@ void ContinuationUser::SetCommitCount(int64_t count) {
   State& s = S();
   std::lock_guard<std::mutex> lock(s.mutex);
   s.commits = std::max<int64_t>(0, count);
-}
-
-// static
-double ContinuationUser::CategoryFactor() {
-  const int64_t n = CommitCount();
-  if (n >= kCategoryFadeCommits) return 0.0;
-  return 1.0 - static_cast<double>(n) / static_cast<double>(kCategoryFadeCommits);
 }
 
 // ---- files ----

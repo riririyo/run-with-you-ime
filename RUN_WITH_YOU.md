@@ -22,7 +22,7 @@ text that Mozc itself received.
 | Display name "Run with you" (strings only) | `src/win32/tip/tip_resource.rc`, `src/win32/installer/installer_oss_64bit.wxs` |
 | Unit tests | `src/prediction/topic_memory_test.cc`, `src/prediction/continuation_decoder_test.cc` |
 | Level-up tool (your own AI chat history -> personal table) | `tools/run_with_you/levelup.py` |
-| Settings, "never show again", feedback learning, first category | `src/prediction/continuation_user.{h,cc}`, `src/protocol/config.proto` (`run_with_you_continuation`, `run_with_you_category`), `src/gui/config_dialog/config_dialog.{h,cc}`, `src/data/continuation/category_words.inc`, `src/prediction/predictor.cc` (delete-candidate hook) |
+| Settings, "never show again", feedback learning | `src/prediction/continuation_user.{h,cc}`, `src/protocol/config.proto` (`run_with_you_continuation`), `src/gui/config_dialog/config_dialog.{h,cc}`, `src/prediction/predictor.cc` (delete-candidate hook) |
 | Show / reset what was learned | `tools/run_with_you/show_learned.py` |
 | Speed budget test | `src/prediction/continuation_bench_test.cc` |
 | CI | `.github/workflows/windows.yaml` (x64 build only), `.github/workflows/linux-prediction-test.yaml` (prediction tests), the old full workflow is kept in `.github/workflows-disabled/windows-full.yaml` |
@@ -152,12 +152,7 @@ make everyone write the same way. What changed:
    (`continuation_personal.tsv`) count x1.4, and words you have chosen as
    continuations get +0.1, so a lower-scored word of yours can pass a more
    common one.
-6. **First category (optional).** Setting `run_with_you_category`: none
-   (default) / student / work in general / engineer. Words of that field
-   (`src/data/continuation/category_words.inc`, about 15 words each, general
-   data) that are already candidates get up to +0.25 score points. The lift
-   fades linearly with the number of commits (the counter lives in
-   `continuation_learned.tsv`) and is 0 at 1000 commits.
+6. **(Removed in the fourth round)** The first-category setting was deleted.
 7. **Speed.** See "Speed" below.
 
 ### What it reads, what it keeps
@@ -234,6 +229,49 @@ adds its rows to the built-in tables. The script refuses to write inside a git
 working tree and `.gitignore` blocks the usual file names. Do not commit
 personal data. `--user-dictionary` also writes a Mozc dictionary import file
 (needs `fugashi` and `unidic-lite` for the readings).
+
+## Fourth round (real-PC feedback on 67df257)
+
+### Stage 1: bug fixes
+1. **Continuation candidates after a commit did not appear.** Cause found in
+   the code: with live conversion the commit goes through
+   `Session::CommitStringDirectly`, which resets the converter, so there is no
+   history, and the application's preceding text was read *before* the key
+   that committed, so it did not contain the word just written. The zero-query
+   decoder then had nothing to follow. Fix: `Session::just_committed_text_`
+   (set in `CommitStringDirectly` and `CommitInternal`) is appended to the
+   preceding text for the suggestion that follows the commit
+   (`Session::Suggest`). The candidates appear by themselves after the commit;
+   no key is needed.
+   *Choosing:* Tab, Down and Enter are no longer bound while the list is shown
+   (they go to the application as usual); typing a character simply replaces
+   the list. Use **Ctrl+1 / Ctrl+2 / Ctrl+3** to take the 1st / 2nd / 3rd
+   candidate (`ZeroQuerySuggestion` rows in `ms-ime.tsv`, `atok.tsv`,
+   `kotoeri.tsv`; new commands `CommitSuggestion2/3`, `CommitFirstSuggestion`
+   for the first). The keys act only while the list is shown.
+2. **Language bar "x".** The "x" icon means "IME disabled" (no text field has
+   the focus, `document_manager == nullptr`), as in MS-IME. The right-click
+   menu used to be switched off in that state, and `TrackPopupMenu` used
+   `GetFocus()` as owner, which is null when no window of the thread has the
+   focus. Now: the menu is always available (input modes are grayed while
+   disabled), a left click shows the menu while disabled, and the owner window
+   falls back to the active / foreground window. New menu entries: "Run with
+   you の設定", "コピー履歴", "自分の情報（メアドなど）", "単語登録" (the first
+   three open the "Run with you" tab of the settings dialog:
+   `mozc_tool --mode=config_dialog --config_tab=run_with_you`).
+3. **First category removed** (setting, data, code, tests;
+   `run_with_you_category` is a reserved proto field).
+4. **Browser title keywords:** X / Twitter / Instagram / Threads / YouTube /
+   TikTok / Discord / Facebook = casual; Slack / Teams / Outlook / Notion /
+   Google Docs (ドキュメント, スプレッドシート) / Backlog / Chatwork = polite;
+   Claude / ChatGPT / Gemini / Copilot = instruction; endings like "/ X" and
+   Japanese spellings are included (`app_tone_titles.inc`). Keywords that start
+   or end with a symbol are only boundary-checked on the other side.
+
+Known problems of stage 1 (not verified on a real PC): whether the suggest
+window is drawn when there is no composition (the code path is the same one
+that draws suggestions, but only compiled); Ctrl+1/2/3 can clash with
+application shortcuts (browser tab switching) only while the list is visible.
 
 ## How to try it (Windows 10 1809 or later, x64)
 1. Download the `Mozc64_x64.msi` artifact of the latest "CI for Windows" run and

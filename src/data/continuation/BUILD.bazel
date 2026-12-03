@@ -7,5 +7,4 @@ exports_files([
     "app_tone_apps.inc",
     "app_tone_titles.inc",
     "tone_words.inc",
-    "category_words.inc",
 ])

@@ -204,6 +204,7 @@ class Session {
   bool Commit(mozc::commands::Command* command);
   bool CommitNotTriggeringZeroQuerySuggest(commands::Command* command);
   bool CommitFirstSuggestion(mozc::commands::Command* command);
+  bool CommitSuggestionAt(int index, mozc::commands::Command* command);
   // Select a candidate located by input.command.id and commit.
   bool CommitCandidate(mozc::commands::Command* command);
 
@@ -717,6 +718,12 @@ class Session {
   // called and results exist.  False is returned when
   // EngineConverter::Suggest is not called or no results exist.
   bool Suggest(const mozc::commands::Input& input);
+
+  // Run with you: the text that was just committed without going through the
+  // converter history (live conversion, direct commits). The next Suggest()
+  // appends it to the preceding text so that the continuation candidates
+  // follow the word that was just written.
+  std::string just_committed_text_;
 
   // Commands like EditCancel should restore the original string used for
   // the reverse conversion without any modification.

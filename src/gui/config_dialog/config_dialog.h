@@ -39,6 +39,7 @@
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QVBoxLayout;
 #include <map>
 #include <memory>
 #include <optional>
@@ -130,7 +131,8 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   QLabel* external_dictionary_summary_ = nullptr;
   // Run with you: continuation candidates on/off and the first category.
   QCheckBox* run_with_you_enabled_ = nullptr;
-  QComboBox* run_with_you_category_ = nullptr;
+  QWidget* rwy_page_ = nullptr;
+  QVBoxLayout* rwy_page_layout_ = nullptr;
   std::vector<config::Config::ExternalDictionarySourceOptions>
       external_dictionary_sources_;
   std::unique_ptr<client::ClientInterface> client_;

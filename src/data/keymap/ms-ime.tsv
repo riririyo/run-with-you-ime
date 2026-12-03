@@ -161,5 +161,7 @@ Suggestion	Shift Enter	CommitFirstSuggestion
 ZenzConversion	Space	RevertZenzToMozc
 ZenzConversion	Ctrl Delete	BlockVisibleZenzCorrection
 LiveConversion	Backspace	Backspace
-ZeroQuerySuggestion	Down	PredictAndConvert
-ZeroQuerySuggestion	Tab	PredictAndConvert
+# Run with you: the candidates shown right after a commit are chosen with Ctrl+1/2/3 (Tab, Down and Enter go to the application as usual).
+ZeroQuerySuggestion	Ctrl 1	CommitFirstSuggestion
+ZeroQuerySuggestion	Ctrl 2	CommitSuggestion2
+ZeroQuerySuggestion	Ctrl 3	CommitSuggestion3

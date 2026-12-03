@@ -338,8 +338,6 @@ std::vector<std::pair<std::string, double>> ContinuationDecoder::Suggest(
     }
   }
 
-  const double category_factor =
-      context.category > 0 ? ContinuationUser::CategoryFactor() : 0.0;
   const double min_score = std::max(
       context.min_score, anchor.empty() ? kTopicOnlyThreshold : kMinScore);
   for (const auto& [word, base_score] : scores) {
@@ -363,9 +361,6 @@ std::vector<std::pair<std::string, double>> ContinuationDecoder::Suggest(
     if (IsPersonalWord(word)) score *= kPersonalFactor;
     if (ContinuationUser::IsChosenWord(word)) score += kChosenWordBonus;
     score += weight * ContinuationUser::kScorePerWeight;
-    if (category_factor > 0.0 && InCategory(context.category, word)) {
-      score += kCategoryBonus * category_factor;
-    }
     // Only when confident.
     if (score < min_score) continue;
     out.emplace_back(word, score);
@@ -403,7 +398,6 @@ std::vector<Result> ContinuationDecoder::Decode(
   std::vector<Result> results;
   int wcost = kBaseWcost;
   ContinuationContext context = ContextOf(request.context());
-  context.category = static_cast<int>(request.config().run_with_you_category());
   const int64_t now = NowSeconds();
   std::string anchor;
   const auto words = Suggest(history, now, context, &anchor);

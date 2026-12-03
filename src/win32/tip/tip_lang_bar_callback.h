@@ -52,6 +52,9 @@ class TipLangBarCallback : public IUnknown {
     kProperty = 20,
     kDictionary = 21,
     kWordRegister = 22,
+    // Run with you: open the matching tab of the settings dialog.
+    kCopyHistory = 23,
+    kMyInfo = 24,
 
     // Help Menu
     kHelp = 30,

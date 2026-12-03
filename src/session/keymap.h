@@ -95,6 +95,8 @@ struct PrecompositionState {
     CANCEL,                   // Back to Composition status.
     CANCEL_AND_IME_OFF,       // Cancel composition and turn off IME
     COMMIT_FIRST_SUGGESTION,  // ATOK's Shift-Enter style
+    COMMIT_SUGGESTION_2,      // Run with you: the 2nd / 3rd shown candidate
+    COMMIT_SUGGESTION_3,
     PREDICT_AND_CONVERT,
 
     // For search button on mobile device.

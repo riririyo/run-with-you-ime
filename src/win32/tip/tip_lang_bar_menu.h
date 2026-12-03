@@ -187,6 +187,7 @@ class TipLangBarButton : public TipComImplements<ITfLangBarItemButton,
   // Sets if context menu is enabled or not. Is setting affects only when
   // IsMenuButton() returns false.
   void SetContextMenuEnabled(bool enabled);
+  void SetLeftClickShowsMenu(bool shows) { left_click_shows_menu_ = shows; }
 
   wil::com_ptr_nothrow<ITfLangBarItemSink> item_sink_;
   // Save the TipLangBarCallback object that owns this button to prevent the
@@ -209,6 +210,7 @@ class TipLangBarButton : public TipComImplements<ITfLangBarItemButton,
   // Represents if context menu is enabled or not. This flag is not used when
   // IsMenuButton() returns true.
   bool context_menu_enabled_;
+  bool left_click_shows_menu_;
 };
 
 // Represents the common operations for a button-menu item with an icon in the

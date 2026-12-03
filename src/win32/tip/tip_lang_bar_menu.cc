@@ -385,7 +385,8 @@ TipLangBarButton::TipLangBarButton(
     const GUID& guid, bool is_menu, bool show_in_tray)
     : lang_bar_callback_(std::move(lang_bar_callback)),
       status_(0),
-      context_menu_enabled_(true) {
+      context_menu_enabled_(true),
+      left_click_shows_menu_(false) {
   // Initialize its TF_LANGBARITEMINFO object, which contains the properties of
   // this item and is copied to the TSF manager in GetInfo() function.
   item_info_.clsidService = TsfProfile::GetTextServiceGuid();
@@ -450,7 +451,7 @@ STDMETHODIMP TipLangBarButton::OnClick(TfLBIClick click, POINT point,
     // ITfLangBarItem object is a button menu.
     return S_OK;
   }
-  if (click == TF_LBI_CLK_LEFT) {
+  if (click == TF_LBI_CLK_LEFT && !left_click_shows_menu_) {
     return lang_bar_callback_->OnItemClick(item_info_.szDescription);
   }
 
@@ -501,6 +502,12 @@ STDMETHODIMP TipLangBarButton::OnClick(TfLBIClick click, POINT point,
           info.fState |= MFS_ENABLED;
           break;
       }
+      // Run with you: input-mode items are shown grayed while the IME is
+      // disabled (no text field has the focus); the settings stay usable.
+      if ((data->flags_ & TF_LBMENUF_GRAYED) != 0) {
+        info.fMask |= MIIM_STATE;
+        info.fState |= MFS_GRAYED;
+      }
     }
     ::InsertMenuItem(menu.get(), i, TRUE, &info);
   }
@@ -523,8 +530,14 @@ STDMETHODIMP TipLangBarButton::OnClick(TfLBIClick click, POINT point,
     }
   }
 
+  // Run with you: GetFocus() is null when no window of this thread has the
+  // focus (for example the desktop or the taskbar); the menu could not be
+  // shown then. Fall back to the active / foreground window.
+  HWND menu_owner = ::GetFocus();
+  if (menu_owner == nullptr) menu_owner = ::GetActiveWindow();
+  if (menu_owner == nullptr) menu_owner = ::GetForegroundWindow();
   const BOOL result = ::TrackPopupMenu(menu.get(), kMenuFlags, point.x, point.y,
-                                       0, ::GetFocus(), nullptr);
+                                       0, menu_owner, nullptr);
   if (!result) {
     return E_FAIL;
   }
@@ -958,7 +971,26 @@ HRESULT TipLangBarToggleButton::SetEnabled(bool enabled) {
   // MSIME 2012's behavior.
   // TODO(yukawa): Refactor this design. We should split TipLangBarToggleButton
   //     into two different classes anyway.
-  SetContextMenuEnabled(enabled);
+  // Run with you: keep the right-click menu usable while the IME is disabled
+  // (the "x" icon) so that the settings can still be opened. Only the input
+  // mode items are grayed.
+  SetContextMenuEnabled(true);
+  // A left click would only toggle the on/off state, which does nothing while
+  // disabled: show the menu instead.
+  SetLeftClickShowsMenu(!enabled);
+  for (size_t i = 0; i < menu_data_size(); ++i) {
+    TipLangBarMenuData* data = menu_data(i);
+    const bool is_mode_item =
+        data->item_id_ >= static_cast<UINT>(TipLangBarCallback::kDirect) &&
+        data->item_id_ <=
+            static_cast<UINT>(TipLangBarCallback::kHalfKatakana);
+    if (!is_mode_item) continue;
+    if (enabled) {
+      data->flags_ &= ~TF_LBMENUF_GRAYED;
+    } else {
+      data->flags_ |= TF_LBMENUF_GRAYED;
+    }
+  }
   if (enabled) {
     const HRESULT result = SelectMenuItem(menu_data(menu_selected_)->item_id_);
     SetDescription(description_for_enabled_);
