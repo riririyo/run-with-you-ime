@@ -39,6 +39,21 @@ jobs:
           path: ~/.cache/bazel
           key: bazel-linux-opt-eval-${{ hashFiles('src/MODULE.bazel', 'src/.bazelversion') }}
 
+      # The shipped dictionary includes the "daily" UT dictionaries that the
+      # Windows job generates. Try the same script here; if it cannot run on
+      # Linux, build with the checked-in UT sample instead (the on/off
+      # comparison stays fair; absolute conversion quality is a bit lower).
+      - name: Prepare dictionary
+        run: |
+          if pwsh -NoProfile -File tools/dictionary/prepare_daily_dictionary.ps1 > ../dict.log 2>&1; then
+            echo "SAKIYOMI_DICT=daily" >> $GITHUB_ENV
+          else
+            tail -20 ../dict.log || true
+            git checkout -- src/data
+            sed -i 's#//data/dictionary_koyasi:mozcdic_ut_daily_local#//data/dictionary_koyasi:mozcdic_ut_sample#' src/data/dictionary_oss/BUILD.bazel
+            echo "SAKIYOMI_DICT=sample" >> $GITHUB_ENV
+          fi
+
       - name: Build the harness
         working-directory: ./src
         run: bazelisk build -c opt //evaluation/sakiyomi:sakiyomi_eval
@@ -47,6 +62,7 @@ jobs:
         working-directory: ./src
         run: |
           evaluation/sakiyomi/run_eval.sh ../sakiyomi_eval_report.md
+          echo "Dictionary: ${SAKIYOMI_DICT}" >> ../sakiyomi_eval_report.md
           cat ../sakiyomi_eval_report.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the report
