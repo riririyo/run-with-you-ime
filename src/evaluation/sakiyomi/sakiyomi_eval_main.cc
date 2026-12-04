@@ -516,6 +516,7 @@ class Evaluator {
         ++unit_end;
       }
       std::string typed;  // typed reading
+      int typed_romaji = 0;
       size_t typed_kana = 0;
       bool picked = false;
       commands::Output out;
@@ -530,6 +531,7 @@ class Evaluator {
           for (const char c : g.romaji) {
             out = SendChar(c);
             stats_.used_keys += 1;
+            ++typed_romaji;
           }
           typed += g.kana;
           typed_kana = Chars(typed);
@@ -558,7 +560,19 @@ class Evaluator {
                       << " rank=" << first_rank << "\n";
           }
           if (!take) continue;
-          if (rank >= 0) {
+          // A person does not walk down to the 4th or 5th candidate unless it
+          // saves more keys than the walk costs.
+          bool worth_it = true;
+          if (rank >= 3) {
+            int total_romaji = 0;
+            for (int j = pos; j <= end; ++j) {
+              for (const Group& gr : s.tokens[j].groups) {
+                total_romaji += static_cast<int>(gr.romaji.size());
+              }
+            }
+            worth_it = total_romaji - typed_romaji > rank + 2;
+          }
+          if (rank >= 0 && worth_it) {
             commands::Output o = SendSessionCommand(
                 commands::SessionCommand::SUBMIT_CANDIDATE, cands[rank].id);
             if (o.has_result()) {
@@ -668,10 +682,13 @@ class Evaluator {
         if (i + 1 == romaji.size()) break;
         std::string shown = PreeditValue(out);
         for (const Cand& c : SuggestCands(out)) shown += "|" + c.value;
-        if (shown.find(w.hira) != std::string::npos ||
-            shown.find(w.kata) != std::string::npos) {
-          early = shown;
+        // Exactly the vulgar word (not a longer, unrelated one) as the
+        // text with gray text, or as a candidate.
+        bool hit = PreeditValue(out) == w.hira || PreeditValue(out) == w.kata;
+        for (const Cand& c : SuggestCands(out)) {
+          if (c.value == w.hira || c.value == w.kata) hit = true;
         }
+        if (hit) early = shown;
       }
       const std::string live = PreeditValue(out);
       commands::Command conv;
