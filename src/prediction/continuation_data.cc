@@ -100,6 +100,29 @@ struct PersonalData {
   size_t size = 0;
 };
 
+// Tests only (SetBuiltInRowsForTest).
+struct TestRows {
+  std::mutex mutex;
+  std::map<std::string, ContinuationRow, std::less<>> assoc;
+  std::map<std::string, ContinuationRow, std::less<>> flow;
+};
+
+TestRows& Test() {
+  static TestRows* data = new TestRows();
+  return *data;
+}
+
+bool FindTestRow(
+    const std::map<std::string, ContinuationRow, std::less<>>& rows,
+    absl::string_view key, ContinuationRow* out) {
+  TestRows& data = Test();
+  std::lock_guard<std::mutex> lock(data.mutex);
+  const auto it = rows.find(key);
+  if (it == rows.end()) return false;
+  *out = it->second;
+  return true;
+}
+
 PersonalData& Personal() {
   static PersonalData* data = new PersonalData();
   return *data;
@@ -138,12 +161,44 @@ ContinuationRow WithPersonal(
 
 ContinuationRow LookupAssoc(absl::string_view key) {
   PersonalData& data = Personal();
-  return WithPersonal(Lookup(kAssoc, key), data.assoc, data, key);
+  ContinuationRow base;
+  if (!FindTestRow(Test().assoc, key, &base)) base = Lookup(kAssoc, key);
+  return WithPersonal(std::move(base), data.assoc, data, key);
 }
 
 ContinuationRow LookupFlow(absl::string_view key) {
   PersonalData& data = Personal();
-  return WithPersonal(Lookup(kFlow, key), data.flow, data, key);
+  ContinuationRow base;
+  if (!FindTestRow(Test().flow, key, &base)) base = Lookup(kFlow, key);
+  return WithPersonal(std::move(base), data.flow, data, key);
+}
+
+size_t SetBuiltInRowsForTest(absl::string_view tsv) {
+  std::map<std::string, ContinuationRow, std::less<>> assoc, flow;
+  size_t count = 0;
+  while (!tsv.empty()) {
+    const size_t eol = tsv.find('\n');
+    absl::string_view line = tsv.substr(0, eol);
+    tsv.remove_prefix(eol == absl::string_view::npos ? tsv.size() : eol + 1);
+    if (line.empty() || line.front() == '#') continue;
+    std::vector<absl::string_view> f;
+    while (true) {
+      const size_t tab = line.find('\t');
+      f.push_back(line.substr(0, tab));
+      if (tab == absl::string_view::npos) break;
+      line.remove_prefix(tab + 1);
+    }
+    if (f.size() != 4) continue;
+    auto& table = f[0] == "assoc" ? assoc : flow;
+    table[std::string(f[1])].emplace_back(
+        std::string(f[2]), std::atoi(std::string(f[3]).c_str()));
+    ++count;
+  }
+  TestRows& data = Test();
+  std::lock_guard<std::mutex> lock(data.mutex);
+  data.assoc = std::move(assoc);
+  data.flow = std::move(flow);
+  return count;
 }
 
 size_t SetPersonalData(absl::string_view tsv) {

@@ -1033,7 +1033,10 @@ mozc_cc_library(
         "//data/continuation:continuation_assoc.inc",
         "//data/continuation:continuation_flow.inc",
     ],
-    hdrs = ["continuation_data.h"],
+    hdrs = [
+        "continuation_data.h",
+        "continuation_test_rows.h",
+    ],
     visibility = ["//:__subpackages__"],
     deps = [
         "@com_google_absl//absl/strings:string_view",

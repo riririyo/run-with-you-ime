@@ -56,6 +56,7 @@ jobs:
             //session:run_with_you_session_test \
             //session:inline_completion_test \
             //session:zenz_topic_hint_test \
+            //engine:live_confidence_test \
             2>&1 | tee ../bazel.log || {
               python3 -I ../.github/scripts/annotate_log.py ../bazel.log
               exit 1

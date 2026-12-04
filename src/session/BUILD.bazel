@@ -244,6 +244,7 @@ mozc_cc_library(
         ":inline_completion",
         ":zenz_topic_hint",
         "//prediction:app_tone",
+        "//prediction:continuation_data",
         "//prediction:continuation_decoder",
         "//prediction:continuation_user",
         "//prediction:personal_memory",

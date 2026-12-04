@@ -62,6 +62,7 @@
 #include "engine/contextual_candidate_reranker.h"
 #include "engine/engine_converter_interface.h"
 #include "engine/engine_output.h"
+#include "engine/live_confidence.h"
 #include "engine/pinned_candidate_store.h"
 #include "protocol/candidate_window.pb.h"
 #include "protocol/commands.pb.h"
@@ -339,6 +340,10 @@ bool EngineConverter::Convert(const composer::Composer& composer,
           composer, *effective_config, *request_, &segments_)) {
     ResetState();
     return false;
+  }
+  if (preferences.demote_rare_live_candidates) {
+    ApplyLiveConfidence(effective_config->run_with_you_live_confidence(),
+                        &segments_);
   }
   // The numeric TOP1 override belongs to the ZIP feature. When that feature
   // is disabled, retain the converter's original ranking even in live mode.

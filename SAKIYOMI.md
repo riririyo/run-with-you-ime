@@ -963,7 +963,57 @@ model download uses the same function. Not yet confirmed on the owner's PC.
   (3 shown: 8.1 / 17.1), KSR 6.5 against 6.8 (noise; picks at rank 4-5 are only
   taken when they save more keys than the walk costs).
 
+## Quality round: conversion accuracy, personal learning, data (branch sakiyomi-quality)
+
+### A. Kana -> kanji accuracy in the harness (Zenz off)
+New pass `--pass=conv` of `sakiyomi_eval` (run by `run_eval.sh`, table "Kana to kanji
+accuracy" in the report). Every case is typed in romaji into a fresh session (history
+learning read-only, so cases do not influence each other) and converted with Space; the
+first candidate of every segment is joined. Reported: exact match of the whole
+sentence, character error rate (CER, edit distance / reference length), exact match
+of the live conversion, Space latency, per category, and the list of failures
+(expected -> got) in the report.
+
+| Set | Where | License |
+|---|---|---|
+| own (about 420 hand-written cases: surnames, surnames in sentences, name vs word, slang, recent words, chat phrases, homophones, work, daily, grammar, katakana, numbers, place names) | `data/conv_cases.txt` -> `data/conv_set.tsv` (`make_conv_set.py own`) | written for this project, BSD like the repo |
+| AJIMEE-Bench (azooKey, 200 items, 174 typeable) | cloned in CI by the eval workflow, converted with `make_conv_set.py ajimee`, never stored in the repo | **CC BY-SA 3.0** (derived from the JWTD v2 Wikipedia typo data). Measurement only; not used to build any shipped data and not used to tune anything |
+
+Zenz on vs off: **not done in CI.** The Linux Zenz path is documented as experimental
+(`src/unix/zenz_runtime/README.md`: patched llama.cpp v0.7.0 + tokenizer patch + launcher
+not validated); building it blind in CI is a gamble, so the harness stays Zenz-off.
+
+### B. Personal learning mode in the harness
+`--measure=odd --warmup=none|even|same --tag=...` (run by `run_eval.sh`, table "With
+personal learning on"): the odd-numbered conversations (30 of 60) are measured (a) cold,
+(b) after the even-numbered ones were typed first (same kinds of people / apps / topics,
+other sentences: "after a few days of use"), (c) after the measured ones were typed once
+(an upper bound: repeating yourself). Warm-up uses the same take policy and is not
+counted. Caveat: "conv ok" counts only units that were typed (units taken from a
+suggestion are not counted), so it is not comparable between rows where many units
+were taken.
+
+### C. Conversion data and ranking
+
+Generated collocation pairs (from the license-clean corpus, `tools/dictionary/gen_collocations.py`) were appended to `collocation.txt`. Zenz off, own set: 85.2% -> 92.4% exact, CER 2.3 -> 1.6 (the own set is self-written, so optimistic). AJIMEE (CI-only) unchanged at 54.0% exact / CER 5.1: the remaining AJIMEE errors are mostly homophones that need real context (Zenz or a bigger model), not data tweaks. Still weak in the own set: names in sentences (name_sentence 77.8%), numbers (76.9%).
+
+### Live conversion confidence rule (display only)
+
+`run_with_you_live_confidence` (config, 0 = off, 1 careful, 2, 3 strong). Only live conversion is touched (`live_preferences`); Space conversion keeps every kanji candidate. Measured live exact (own / gibberish / AJIMEE): off 92.4 / 82.5 / 54.0; level 1 91.4 / 82.5 / 48.9; level 2 89.3 / 82.5 / 44.3; level 3 85.2 / 86.0 / 40.2. Space-conversion accuracy is identical in all levels, speed unchanged. Result: it costs correct live conversions on normal text and fixes little gibberish, so the default stays OFF (0). The code and setting remain for later tuning.
+
+### D. License-clean continuation tables
+
+The Wikipedia-derived (CC BY-SA) tables are replaced by tables generated from `src/data/continuation/corpus/` (own text BSD plus Tatoeba CC BY 2.0 FR, offensive words blocklisted, overlap with the eval set checked by `tools/run_with_you/check_overlap`). 4,243 assoc / 3,395 flow entries. Harness (all on): after-commit top-1/3 6.4 / 8.0 (before: tone words only, ~same), gray correct 37.5%, KSR 5.6, chain check 0 loops. Static tables add roughly 1%; most hits come from tone words and personal learning. Unit tests no longer depend on the generated tables (`SetBuiltInRowsForTest`).
+
+### Not done
+
+Zenz-on in CI: the Linux Zenz runtime is experimental, so no Zenz CI config.
+
 ## Data licenses
-`src/data/continuation/*.inc`: derived from Japanese Wikipedia (CC BY-SA 4.0)
-and databricks-dolly-15k-ja (CC BY-SA 3.0); association order refined with
-rinna/japanese-gpt2-xsmall (MIT). Shared under CC BY-SA 4.0.
+`src/data/continuation/*.inc`: built from text written for this project (BSD-3-Clause)
+and the Japanese sentences of Tatoeba (CC BY 2.0 FR, attribution in
+THIRD_PARTY_NOTICES.md). The earlier Wikipedia / databricks-dolly-15k-ja (CC BY-SA)
+derived tables were replaced in the quality round; nothing CC BY-SA is shipped in
+these tables any more. (The association order had been refined with
+rinna/japanese-gpt2-xsmall, MIT; that step is gone too.)
+Evaluation: AJIMEE-Bench is CC BY-SA 3.0 and used in CI for measurement only.

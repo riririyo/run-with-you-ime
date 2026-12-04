@@ -11,6 +11,9 @@ NAMES = {
     "all_notopic": "all on, topic memory emptied before each sentence",
     "all_ai": "all on + small AI",
     "all_s5": "all on, 5 suggestions",
+    "all_live1": "all on + live confidence level 1 (careful)",
+    "all_live2": "all on + live confidence level 2",
+    "all_live3": "all on + live confidence level 3 (strong)",
 }
 
 
@@ -21,16 +24,26 @@ def ms(us):
     return us
 
 
+TAGS = {
+    "odd_cold": "cold (nothing learned)",
+    "odd_after_even": "after typing the other half first (a few days of use)",
+    "odd_repeat": "after typing the same text once (repeating yourself)",
+}
+
+
 def main():
   rows = []
   chains = {}
   words = []
+  fails = []
   last_chain_config = None
   with open(sys.argv[1], encoding="utf-8") as f:
     for line in f:
       line = line.rstrip("\n")
       if line.startswith("word "):
         words.append(line[5:])
+      if line.startswith("fail\t"):
+        fails.append(line.split("\t")[1:])
         continue
       if line.startswith("chain "):
         chains.setdefault(last_chain_config, []).append(line[6:])
@@ -39,9 +52,12 @@ def main():
       rows.append(kv)
       if kv.get("pass") == "chain":
         last_chain_config = kv.get("config")
-  obs = [r for r in rows if r.get("pass") == "observe"]
-  take = [r for r in rows if r.get("pass") == "take"]
+  obs = [r for r in rows if r.get("pass") == "observe" and "tag" not in r]
+  take = [r for r in rows if r.get("pass") == "take" and "tag" not in r]
   chain = [r for r in rows if r.get("pass") == "chain"]
+  convs = [r for r in rows if r.get("pass") == "conv"]
+  convcats = [r for r in rows if r.get("pass") == "convcat"]
+  learn = [r for r in rows if "tag" in r]
   out = []
   if obs:
     r0 = obs[0]
@@ -114,6 +130,71 @@ def main():
                "last key. %d of %d ok.\n" % (len(words) - len(bad), len(words)))
     for w in words:
       out.append("- " + w)
+  if convs:
+    out.append("### Kana to kanji accuracy (Zenz off, no learning)\n")
+    out.append("Each case is typed in romaji and converted with Space "
+               "(first candidate of every segment). exact = the whole "
+               "sentence equals an accepted answer; CER = character error "
+               "rate (edit distance / reference length, lower is better); "
+               "live = exact match of the live conversion shown while "
+               "typing. \"own\" = hand-written targeted set in the repository; "
+               "\"ajimee\" = AJIMEE-Bench (CC BY-SA 3.0, fetched in CI only).\n")
+    out.append("| set | configuration | cases | exact % | CER % | live exact % | "
+               "Space median ms | p95 ms |")
+    out.append("|---|---|---|---|---|---|---|---|")
+    for r in convs:
+      out.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (
+          r.get("set"), NAMES.get(r["config"], r["config"]), r.get("n"),
+          r.get("exact"), r.get("cer"), r.get("live_exact"),
+          ms(r.get("convert_med_us")), ms(r.get("convert_p95_us"))))
+    out.append("")
+    cats = sorted({(r.get("set"), r.get("cat")) for r in convcats})
+    if cats:
+      out.append("Per category (exact % / CER %, configuration all):\n")
+      out.append("| set | category | cases | exact % | CER % |")
+      out.append("|---|---|---|---|---|")
+      for st, cat in cats:
+        for r in convcats:
+          if r.get("set") == st and r.get("cat") == cat and r.get("config") == "all":
+            out.append("| %s | %s | %s | %s | %s |" % (
+                st, cat, r.get("n"), r.get("exact"), r.get("cer")))
+      out.append("")
+    shown = [f for f in fails if len(f) >= 6 and f[1] in ("all", "all_live2")]
+    if shown:
+      out.append("Failures (configuration all or all_live2, first column; expected -> got):\n")
+      for st in sorted({f[0] for f in shown}):
+        out.append("<details><summary>%s: %d failures</summary>\n" % (
+            st, len([f for f in shown if f[0] == st])))
+        out.append("```")
+        for f in shown:
+          if f[0] == st:
+            out.append("%s\t%s\t%s\t%s -> %s" % (f[1], f[2], f[3], f[4], f[5]))
+        out.append("```\n</details>\n")
+  if learn:
+    out.append("### With personal learning on\n")
+    out.append("The odd-numbered conversations (30 of 60) are measured. "
+               "\"cold\": a fresh profile. \"after the other half\": the "
+               "even-numbered conversations were typed first (take policy, "
+               "not counted): the same kinds of topics and applications, "
+               "other sentences. \"repeating\": the measured conversations "
+               "were typed once before (upper bound). conv ok = the live "
+               "conversion of a unit was exactly right.\n")
+    out.append("| configuration | state | after commit top-1 / top-3 | "
+               "2 kana | gray correct | KSR % | next-word picks | conv ok % |")
+    out.append("|---|---|---|---|---|---|---|---|")
+    for cfg in ("off", "all"):
+      for tag in ("odd_cold", "odd_after_even", "odd_repeat"):
+        o = [r for r in learn if r["config"] == cfg and r["tag"] == tag
+             and r["pass"] == "observe"]
+        t = [r for r in learn if r["config"] == cfg and r["tag"] == tag
+             and r["pass"] == "take"]
+        if not o or not t:
+          continue
+        o, t = o[0], t[0]
+        out.append("| %s | %s | %s / %s | %s / %s | %s%% | %s | %s | %s |" % (
+            NAMES.get(cfg, cfg), TAGS[tag], o.get("zq_top1"), o.get("zq_top3"),
+            o.get("p2_top1"), o.get("p2_top3"), o.get("gray_precision"),
+            t.get("ksr"), t.get("picks_zq"), t.get("conv_live_ok")))
     out.append("")
   print("\n".join(out))
 

@@ -322,6 +322,11 @@ message Config {
   // itself on a slow PC. See prediction/small_lm.h.
   optional bool run_with_you_small_lm = 1085 [default = false];
 
+  // Live conversion display only: keep gibberish and rare readings as typed
+  // (hiragana / katakana) instead of an obscure kanji. 0 = off, 1 = careful,
+  // 2 = normal, 3 = strong. Space conversion still offers every candidate.
+  optional uint32 run_with_you_live_confidence = 1090 [default = 0];
+
   // The style of candidate selection shortcut.
   // Note that if the current Request has SpecialRomajiTable (== the keyevent
   // is from a virtual keyboard), shortcut is no-op.

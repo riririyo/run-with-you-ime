@@ -487,6 +487,31 @@ mozc_cc_library(
 )
 
 mozc_cc_library(
+    name = "live_confidence",
+    srcs = ["live_confidence.cc"],
+    hdrs = ["live_confidence.h"],
+    visibility = ["//engine:__pkg__"],
+    deps = [
+        "//base:util",
+        "//base/strings:japanese",
+        "//converter:attribute",
+        "//converter:segments",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_test(
+    name = "live_confidence_test",
+    size = "small",
+    srcs = ["live_confidence_test.cc"],
+    deps = [
+        ":live_confidence",
+        "//converter:segments",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_library(
     name = "contextual_candidate_reranker",
     srcs = ["contextual_candidate_reranker.cc"],
     hdrs = ["contextual_candidate_reranker.h"],
@@ -552,6 +577,7 @@ mozc_cc_library(
         ":contextual_candidate_reranker",
         ":engine_converter_interface",
         ":engine_output",
+        ":live_confidence",
         ":pinned_candidate_store",
         "//base:text_normalizer",
         "//base:util",

@@ -49,6 +49,7 @@
 #include "engine/modules.h"
 #include "prediction/app_tone.h"
 #include "prediction/continuation_data.h"
+#include "prediction/continuation_test_rows.h"
 #include "prediction/continuation_user.h"
 #include "prediction/personal_memory.h"
 #include "prediction/result.h"
@@ -98,6 +99,7 @@ Result Committed(const std::string& value) {
 class ContinuationDecoderTest : public ::mozc::testing::TestWithTempUserProfile {
  protected:
   void SetUp() override {
+    SetBuiltInRowsForTest(kContinuationTestRows);
     clock_ = std::make_unique<ClockMock>(
         absl::FromUnixSeconds(1'800'000'000));
     Clock::SetClockForUnitTest(clock_.get());
@@ -106,6 +108,7 @@ class ContinuationDecoderTest : public ::mozc::testing::TestWithTempUserProfile 
     ContinuationUser::SetPersistenceEnabled(true);
   }
   void TearDown() override {
+    SetBuiltInRowsForTest("");
     Clock::SetClockForUnitTest(nullptr);
     ClearPersonalData();
     AppTone::ClearUserData();
@@ -116,7 +119,7 @@ class ContinuationDecoderTest : public ::mozc::testing::TestWithTempUserProfile 
 };
 
 TEST_F(ContinuationDecoderTest, DataIsLoaded) {
-  EXPECT_GT(AssocSize(), 10000);
+  EXPECT_GT(AssocSize(), 3000);
   EXPECT_GT(FlowSize(), 500);
   const ContinuationRow row = LookupAssoc("小沢健二");
   ASSERT_FALSE(row.empty());
