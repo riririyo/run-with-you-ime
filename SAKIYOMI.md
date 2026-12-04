@@ -903,6 +903,36 @@ or only the typing-time candidates improve; the browser prototype saw most of
 the gain at the 1st-3rd typed kana, which the prefetch design serves), so it
 should be settled by the owner before code is written.
 
+## Quality round: conversion accuracy, personal learning, data (branch sakiyomi-quality)
+
+### A. Kana -> kanji accuracy in the harness (Zenz off)
+New pass `--pass=conv` of `sakiyomi_eval` (run by `run_eval.sh`, table "Kana to kanji
+accuracy" in the report). Every case is typed in romaji into a fresh session (history
+learning read-only, so cases do not influence each other) and converted with Space; the
+first candidate of every segment is joined. Reported: exact match of the whole
+sentence, character error rate (CER, edit distance / reference length), exact match
+of the live conversion, Space latency, per category, and the list of failures
+(expected -> got) in the report.
+
+| Set | Where | License |
+|---|---|---|
+| own (about 420 hand-written cases: surnames, surnames in sentences, name vs word, slang, recent words, chat phrases, homophones, work, daily, grammar, katakana, numbers, place names) | `data/conv_cases.txt` -> `data/conv_set.tsv` (`make_conv_set.py own`) | written for this project, BSD like the repo |
+| AJIMEE-Bench (azooKey, 200 items, 174 typeable) | cloned in CI by the eval workflow, converted with `make_conv_set.py ajimee`, never stored in the repo | **CC BY-SA 3.0** (derived from the JWTD v2 Wikipedia typo data). Measurement only; not used to build any shipped data and not used to tune anything |
+
+Zenz on vs off: **not done in CI.** The Linux Zenz path is documented as experimental
+(`src/unix/zenz_runtime/README.md`: patched llama.cpp v0.7.0 + tokenizer patch + launcher
+not validated); building it blind in CI is a gamble, so the harness stays Zenz-off.
+
+### B. Personal learning mode in the harness
+`--measure=odd --warmup=none|even|same --tag=...` (run by `run_eval.sh`, table "With
+personal learning on"): the odd-numbered conversations (30 of 60) are measured (a) cold,
+(b) after the even-numbered ones were typed first (same kinds of people / apps / topics,
+other sentences: "after a few days of use"), (c) after the measured ones were typed once
+(an upper bound: repeating yourself). Warm-up uses the same take policy and is not
+counted. Caveat: "conv ok" counts only units that were typed (units taken from a
+suggestion are not counted), so it is not comparable between rows where many units
+were taken.
+
 ## Data licenses
 `src/data/continuation/*.inc`: derived from Japanese Wikipedia (CC BY-SA 4.0)
 and databricks-dolly-15k-ja (CC BY-SA 3.0); association order refined with
