@@ -4443,6 +4443,9 @@ bool Session::CommitCandidate(commands::Command* command) {
     return false;
   }
   command->mutable_output()->set_consumed(true);
+  const bool click_zero_query_take =
+      !submit_passive_live_suggestion &&
+      context_->composer().GetLength() == 0;
 
   PushUndoContext();
 
@@ -4494,7 +4497,7 @@ bool Session::CommitCandidate(commands::Command* command) {
     // zero_query_suggestion is usually set where the client is a
     // mobile.
     if (context_->GetRequest().zero_query_suggestion()) {
-      RememberJustCommittedFromConverter();
+      RememberJustCommittedFromConverter(click_zero_query_take);
       Suggest(command->input());
     }
   }
@@ -9841,12 +9844,18 @@ bool Session::SuppressFirstSuggestion(commands::Command* command) {
 // Run with you: remember the text the converter just committed (a taken
 // suggestion / clicked candidate) so that the suggestion that follows sees it,
 // as the client read the preceding text before this key.
-void Session::RememberJustCommittedFromConverter() {
+void Session::RememberJustCommittedFromConverter(bool zero_query_take) {
   commands::Output committed_output;
   context_->converter().FillOutput(context_->composer(), &committed_output);
   if (committed_output.has_result()) {
     just_committed_text_ = committed_output.result().value();
-    prediction::ContinuationDecoder::TakeChain(just_committed_text_);
+    // Only a candidate taken from the "next word" list (nothing typed) is a
+    // link of a chain; taking a suggestion for typed text is a normal commit.
+    if (zero_query_take) {
+      prediction::ContinuationDecoder::TakeChain(just_committed_text_);
+    } else {
+      prediction::ContinuationDecoder::ClearChain();
+    }
   }
 }
 
@@ -9921,6 +9930,8 @@ bool Session::CommitSuggestionAt(int index, commands::Command* command) {
           EngineConverterInterface::SUGGESTION)) {
     return preserve_output_on_failure();
   }
+  const bool zero_query_take =
+      suggestion_context->composer().GetLength() == 0;
   auto committed_context = std::make_unique<ImeContext>(*suggestion_context);
   size_t committed_key_size = 0;
   if (!committed_context->mutable_converter()->CommitSuggestionByIndex(
@@ -9959,7 +9970,7 @@ bool Session::CommitSuggestionAt(int index, commands::Command* command) {
   // Get suggestion if zero_query_suggestion is set.
   // zero_query_suggestion is usually set where the client is a mobile.
   if (context_->GetRequest().zero_query_suggestion()) {
-    RememberJustCommittedFromConverter();
+    RememberJustCommittedFromConverter(zero_query_take);
     Suggest(command->input());
   }
 
