@@ -4494,6 +4494,7 @@ bool Session::CommitCandidate(commands::Command* command) {
     // zero_query_suggestion is usually set where the client is a
     // mobile.
     if (context_->GetRequest().zero_query_suggestion()) {
+      RememberJustCommittedFromConverter();
       Suggest(command->input());
     }
   }
@@ -9836,6 +9837,17 @@ bool Session::SuppressFirstSuggestion(commands::Command* command) {
   return true;
 }
 
+// Run with you: remember the text the converter just committed (a taken
+// suggestion / clicked candidate) so that the suggestion that follows sees it,
+// as the client read the preceding text before this key.
+void Session::RememberJustCommittedFromConverter() {
+  commands::Output committed_output;
+  context_->converter().FillOutput(context_->composer(), &committed_output);
+  if (committed_output.has_result()) {
+    just_committed_text_ = committed_output.result().value();
+  }
+}
+
 bool Session::CommitFirstSuggestion(commands::Command* command) {
   return CommitSuggestionAt(0, command);
 }
@@ -9945,6 +9957,7 @@ bool Session::CommitSuggestionAt(int index, commands::Command* command) {
   // Get suggestion if zero_query_suggestion is set.
   // zero_query_suggestion is usually set where the client is a mobile.
   if (context_->GetRequest().zero_query_suggestion()) {
+    RememberJustCommittedFromConverter();
     Suggest(command->input());
   }
 

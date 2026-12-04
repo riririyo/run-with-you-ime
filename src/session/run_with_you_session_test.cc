@@ -36,6 +36,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -169,6 +170,48 @@ TEST_F(RunWithYouSessionTest, CandidatesAfterDirectLiveConversionCommit) {
   ASSERT_TRUE(command.output().has_candidate_window()) << Dump(command.output());
   EXPECT_EQ(command.output().candidate_window().category(),
             commands::SUGGESTION);
+}
+
+// Chained candidates: taking the first candidate again and again (Ctrl+1
+// path and the click path) never offers a word that was just taken, because
+// the suggestion after the commit sees the committed text.
+TEST_F(RunWithYouSessionTest, ChainOfTakenCandidatesNeverRepeats) {
+  for (const bool by_click : {false, true}) {
+    TopicMemory::Global().Clear();
+    commands::Command command;
+    Type("sakka-", &command);
+    command.Clear();
+    ASSERT_TRUE(session_->ConvertToFullKatakana(&command));
+    command.Clear();
+    ASSERT_TRUE(session_->Commit(&command));
+    std::string field = command.output().result().value();
+    std::set<std::string> taken;
+    for (int step = 0; step < 10; ++step) {
+      if (!command.output().has_candidate_window() ||
+          command.output().candidate_window().candidate_size() == 0) {
+        break;
+      }
+      const auto& first = command.output().candidate_window().candidate(0);
+      const std::string value = first.value();
+      EXPECT_TRUE(taken.insert(value).second)
+          << "repeated " << value << " by_click=" << by_click;
+      const uint32_t id = first.id();
+      commands::Command next;
+      next.mutable_input()->mutable_context()->set_preceding_text(field);
+      if (by_click) {
+        next.mutable_input()->set_type(commands::Input::SEND_COMMAND);
+        next.mutable_input()->mutable_command()->set_type(
+            commands::SessionCommand::SUBMIT_CANDIDATE);
+        next.mutable_input()->mutable_command()->set_id(id);
+        if (!session_->SendCommand(&next)) break;
+      } else {
+        if (!session_->CommitFirstSuggestion(&next)) break;
+      }
+      if (!next.output().has_result()) break;
+      field += next.output().result().value();
+      command = next;
+    }
+  }
 }
 
 // Stage 4: Ctrl+Delete (SuppressFirstSuggestion) removes the first candidate

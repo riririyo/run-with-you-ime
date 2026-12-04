@@ -727,6 +727,7 @@ class Session {
   // appends it to the preceding text so that the continuation candidates
   // follow the word that was just written.
   std::string just_committed_text_;
+  void RememberJustCommittedFromConverter();
 
   // sakiyomi stage 3: gray text after the typed text (inline completion).
   // See session/inline_completion.h and SAKIYOMI.md.
