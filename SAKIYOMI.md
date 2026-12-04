@@ -801,6 +801,76 @@ live in the user profile folder and are kept (the product identifiers are the
 same, so the msi upgrades in place). A restart or sign-out may be needed before
 the new input method DLL is used by every application.
 
+## Sixth round (chain fix, Zenz topic, scrolling)
+
+Eval (run 47315238430, same harness; "all on" vs plain Mozkey): after-commit
+top-1 / top-3 7.0 / 7.4, KSR 6.4 % (plain 3.5 %), gray text correct 37 %, key
+p95 1.23 ms (plain 0.96 ms in the same run; the baseline run had 0.85 vs 0.69,
+so the runners differ between days and the sakiyomi overhead is about 0.2-0.3
+ms at p95 in both).
+
+### A. Chain loop (fixed)
+Taking the first next-word candidate again and again looped
+(よろしくお願いいたします|につきまして|いただけますか|...; 557 repeats in 750
+steps in the baseline, 432 in 638 after the first fix attempt, **0 in 350**
+now). Causes: (1) the taken / clicked suggestion paths
+(`CommitSuggestionAt`, `CommitCandidate`) did not tell the next suggestion what
+was just committed (`Session::RememberJustCommittedFromConverter`); (2) tone
+phrases only had a 20-character repeat window. Fix: a *chain* of candidates
+taken from the list with nothing typed (`ContinuationDecoder::TakeChain`, RAM,
+ends on any other commit or after 120 s) - a word in the chain is never offered
+again, also not from the user history (`predictor.cc`). Typed text keeps the
+old windows, so legitimate repeats (a closing phrase in every message) are
+unchanged. Left: 37 "already in text" cases in the chain check, a phrase
+offered inside an earlier one (お願いいたします after よろしくお願いいたします).
+
+### B. Zenz gets the topic
+Setting `run_with_you_zenz_topic` (default on; checkbox in the sakiyomi tab;
+also off with the master switch). The words of the topic memory (RAM, 30
+minutes, not from password / number / telephone / private / non-prose fields or
+applications that are off) go into the Zenz "topic" condition when you have not
+set `zenz_live_correction_topic` yourself: at most 4 words, 20 characters, words
+longer than 8 characters or already in the left context are skipped
+(`session/zenz_topic_hint.{h,cc}`, hook in `MaybeScheduleZenzLiveCorrection`).
+The topic comes after the left context in the prompt, so the left-context prefix
+stays cacheable; the extra cost for the model is at most about 20 tokens.
+Prompt building costs microseconds (`RWY_BENCH zenz_topic_prompt` in the
+"Prediction tests" log). **The harness cannot run Zenz (no llama-server in
+CI), so the effect on homophone choice is not measured; only the unit tests
+and the timing test ran.** Turn it off in the settings if Zenz picks odd
+homophones.
+
+### C. Scrolling the candidates
+- Mouse wheel over the candidate window (renderer `WM_MOUSEWHEEL` ->
+  `SCROLL_SUGGESTION_NEXT/PREV` session commands, passed through the renderer
+  server and the TIP like click commands): in a conversion list it uses the
+  existing next / previous page; in the "next word" list shown after a commit it
+  shows the next / previous three words (`Session::ScrollZeroQuerySuggestion`,
+  decoder `offset`). Ctrl+1/2/3 act on the page shown.
+- Keys: **Alt+Down / Alt+Up** while the "next word" list is shown
+  (`ZeroQuerySuggestion` rows, commands `ScrollSuggestionNext/Prev`). Plain
+  arrow keys and Page keys are deliberately *not* taken: right after every
+  commit they would stop working in the application. While typing, Down
+  (`PredictAndConvert`) and the Page keys in the conversion list already show
+  more, as in Mozc. Enter (gray text) and the first Backspace are unchanged.
+- Not verified on a real PC: that Windows delivers the wheel to the renderer
+  window (it should with "scroll inactive windows when hovering", the default).
+
+### D. Small AI tier (not built; measured only)
+Question: would a small local LM help next-word prediction? Test (local, Python,
+not shipped): llm-jp/llm-jp-3-150m (Apache-2.0), unmodified, 3-beam, 8 tokens
+after each committed unit of the 300-sentence eval set, hit = the continuation
+starts with the next unit: **top-1 12.3 %, top-3 12.7 %** (1105 units; fp32
+transformers on 2 CPUs: median 310 ms per prediction, so the quantized
+llama.cpp version would need measuring). The table decoder has 7.0 / 7.4 % on
+the harness's stricter "exactly the word" rule, so the numbers are not
+comparable, but a raw 150M model is not hopeless. What is missing: GGUF
+conversion + Q4 quantization (llama.cpp build), an async completion client next
+to the Zenz client (never blocking keys, strict timeout, auto-off after a slow
+first run), merge with the table candidates under the chain rules, the
+settings / tray switch, the download button (GitHub Release asset + SHA-256),
+and a harness config that can run it (a llama-server in CI).
+
 ## Data licenses
 `src/data/continuation/*.inc`: derived from Japanese Wikipedia (CC BY-SA 4.0)
 and databricks-dolly-15k-ja (CC BY-SA 3.0); association order refined with
