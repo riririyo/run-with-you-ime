@@ -31,7 +31,7 @@ text that Mozc itself received.
 | Settings, "never show again", feedback learning | `src/prediction/continuation_user.{h,cc}`, `src/protocol/config.proto` (`run_with_you_continuation`), `src/gui/config_dialog/config_dialog.{h,cc}`, `src/prediction/predictor.cc` (delete-candidate hook) |
 | Show / reset what was learned | `tools/run_with_you/show_learned.py` |
 | Speed budget test | `src/prediction/continuation_bench_test.cc` |
-| CI | `.github/workflows/windows.yaml` (x64 build only), `.github/workflows/linux-prediction-test.yaml` (prediction tests), the old full workflow is kept in `.github/workflows-disabled/windows-full.yaml` |
+| CI | `.github/workflows/windows.yaml` (x64 build only; since the fifth round only on `main` and by hand), `.github/workflows/linux-prediction-test.yaml` (prediction tests), the old full workflow is kept in `.github/workflows-disabled/windows-full.yaml` |
 
 ### How the candidates are chosen
 1. After a commit, the text before the cursor is looked at. Trailing particles
@@ -537,6 +537,72 @@ With live conversion on, the live result is the first candidate of the same
 list, so the hiragana goes **second** there and the live output does not
 change. The rule runs before the per-application learning, so a candidate the
 user picks twice in an application wins from then on.
+
+## Evaluation harness (fifth round, item 1)
+Measure before changing anything. Files: `src/evaluation/sakiyomi/`.
+
+| Part | File |
+|---|---|
+| Eval sentences (300 sentences in 60 short "conversations" of 5, written by hand for this project, BSD like the repo; work / daily topics, Slack / LINE / Outlook / Notepad tone) | `data/eval_conversations.txt` |
+| Words, readings, romaji key groups (generated with fugashi + unidic-lite, committed) | `data/eval_set.tsv`, generator `make_eval_set.py` |
+| Harness (real engine + session, OSS dictionary, desktop request, live conversion on, Zenz off because no llama-server runs in CI) | `sakiyomi_eval_main.cc`, target `//evaluation/sakiyomi:sakiyomi_eval` |
+| Runs every configuration (one process each) and writes markdown | `run_eval.sh`, `make_report.py` |
+| CI (every push, Linux, about 10 min with cache) | `.github/workflows/sakiyomi-eval.yaml`: report in the job summary and the artifact `sakiyomi-eval-report` |
+
+Run it yourself (from `src/`, Linux):
+```
+bazelisk build -c opt //evaluation/sakiyomi:sakiyomi_eval
+evaluation/sakiyomi/run_eval.sh report.md            # off cont all all_notopic
+evaluation/sakiyomi/run_eval.sh report.md off all    # only some configurations
+bazel-bin/evaluation/sakiyomi/sakiyomi_eval --eval_set=evaluation/sakiyomi/data/eval_set.tsv \
+  --profile=$(mktemp -d) --config=all --pass=observe --limit=3 --verbose   # one run, every observation
+```
+The dictionary needs the "daily" UT files (`pwsh tools/dictionary/prepare_daily_dictionary.ps1`,
+the CI job does this; if it cannot run, the job switches `data/dictionary_oss/BUILD.bazel`
+to the checked-in UT sample and the report says `Dictionary: sample`).
+
+What it does: every sentence of a conversation is typed in romaji key by key, in order
+(the text so far is sent as `preceding_text`, the application as `application_exe_name`;
+the topic memory is emptied at each new conversation). Each unit (a content word with its
+particles / endings) is committed as the target text (live result, or the target from the
+conversion list). Passes: **observe** (never takes anything: hit rates of the first 1 / 3
+candidates after a commit and after 1, 2, 3, 4+ typed kana; gray text shown / correct;
+latency of every `SendKey`), **take** (takes the longest correct candidate among the
+first three as soon as one is offered, or accepts correct gray text with Enter:
+keystroke saving rate), **chain** (types the first unit of each conversation, then takes
+the first "next word" candidate 15 times and counts loops / repeats).
+Configurations: `off` (plain Mozkey), `cont` (next word, no gray text), `all` (default),
+`all_notopic` (topic memory emptied before every sentence). To add a feature to the
+comparison: add a config name in `Evaluator::Init` (set its config / request fields),
+a label in `NAMES` in `make_report.py`, and the name to the default list in `run_eval.sh`.
+
+### Baseline (run 47299740706, GitHub-hosted Ubuntu, `-c opt`, daily dictionary)
+300 sentences, 1405 units, 10651 romaji keys.
+
+| configuration | after commit top-1 / top-3 % | 1 kana | 2 kana | 3 kana | gray shown (% of kana boundaries) | gray correct | KSR % | key median / p95 ms |
+|---|---|---|---|---|---|---|---|---|
+| off (plain Mozkey) | 0.0 / 0.0 | 8.1 / 15.9 | 20.8 / 29.0 | 37.0 / 45.3 | 0 | - | 3.6 | 0.08 / 0.69 |
+| next word only | 7.0 / 7.4 | 8.4 / 16.8 | 21.3 / 28.8 | 36.8 / 45.3 | 0 | - | 6.6 | 0.08 / 0.85 |
+| all on (default) | 7.0 / 7.4 | 7.9 / 17.3 | 21.2 / 29.0 | 37.0 / 45.3 | 1249 (22.5%) | 38.0% | 6.7 | 0.08 / 0.85 |
+| all on, no topic memory | 6.9 / 7.4 | 8.3 / 17.6 | 21.4 / 28.6 | 36.9 / 45.3 | 1266 (22.8%) | 37.7% | 6.4 | 0.09 / 0.88 |
+
+Reading the numbers:
+- sakiyomi roughly doubles the keystroke saving (3.6% -> 6.7%), almost all of it from the
+  "next word" list after a commit (about 335 picks). Hit rates while typing are Mozc's own
+  suggestions and barely change.
+- The topic memory adds little on this set (6.4 -> 6.7% KSR).
+- The gray text is shown at 22.5% of kana boundaries but is right only 38% of the time; in
+  the take pass it was accepted only twice because a correct suggestion usually came first.
+- Latency: sakiyomi adds about 0.15 ms to the p95 of a key (0.69 -> 0.85 ms); the median is
+  unchanged.
+- **Chain check found loops.** Taking the first "next word" 15 times gives
+  `よろしくお願いいたします|よろしくお願いいたします|につきまして|につきまして|いただけますか|...`
+  (557 repeats in 750 steps; the tone endings repeat). The harness takes candidates with
+  `SUBMIT_CANDIDATE` and sends the text *before* the commit as context, as a client does
+  for the committing command; the "not again within 300 characters" rule apparently does
+  not see the word just committed on that path (`Session::just_committed_text_` is set in
+  `CommitStringDirectly` / `CommitInternal`). Not fixed yet; check on a real PC whether
+  Ctrl+1/2/3 behaves the same.
 
 ## How to try it (Windows 10 1809 or later, x64)
 1. Download the `Mozc64_x64.msi` artifact of the latest "CI for Windows" run and
