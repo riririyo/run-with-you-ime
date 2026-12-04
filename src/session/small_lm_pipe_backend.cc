@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 
+#include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "base/small_lm_model.h"
 #include "prediction/small_lm.h"

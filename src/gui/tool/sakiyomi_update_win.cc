@@ -80,10 +80,21 @@ void Say(const wchar_t* text, UINT icon = MB_ICONINFORMATION) {
                 MB_OK | icon | MB_SETFOREGROUND | MB_TOPMOST);
 }
 
-// GET `url` (https only). The body goes to `sink`, which returns false to
-// stop (too big). Returns true only for HTTP 200 and a complete body.
-bool HttpGet(const std::string& url, const std::wstring& extra_headers,
-             const std::function<bool(const char*, DWORD)>& sink) {
+#ifndef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
+#define WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3 0x00002000
+#endif
+
+std::string Detail(const char* call, DWORD error) {
+  return std::string(call) + " " + std::to_string(error);
+}
+
+// One try with the given proxy mode. `*failed_before_data` is true when the
+// failure happened before the first byte reached `sink` (so a retry is safe).
+bool HttpGetOnce(const std::string& url, const std::wstring& extra_headers,
+                 const std::function<bool(const char*, DWORD)>& sink,
+                 DWORD access_type, std::string* detail,
+                 bool* failed_before_data) {
+  *failed_before_data = true;
   const std::wstring wurl = Widen(url);
   URL_COMPONENTSW parts = {};
   parts.dwStructSize = sizeof(parts);
@@ -93,28 +104,50 @@ bool HttpGet(const std::string& url, const std::wstring& extra_headers,
   parts.dwHostNameLength = 255;
   parts.lpszUrlPath = path;
   parts.dwUrlPathLength = 2047;
-  if (!::WinHttpCrackUrl(wurl.c_str(), 0, 0, &parts)) return false;
-  if (parts.nScheme != INTERNET_SCHEME_HTTPS) return false;
-
-  // Follows the system proxy settings (automatic detection on 8.1+).
-  HINTERNET session = ::WinHttpOpen(
-      L"sakiyomi-update-check", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-  if (session == nullptr) {
-    session = ::WinHttpOpen(L"sakiyomi-update-check",
-                            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!::WinHttpCrackUrl(wurl.c_str(), 0, 0, &parts)) {
+    *detail = Detail("WinHttpCrackUrl", ::GetLastError());
+    *failed_before_data = false;
+    return false;
   }
-  if (session == nullptr) return false;
+  if (parts.nScheme != INTERNET_SCHEME_HTTPS) {
+    *detail = "not https";
+    *failed_before_data = false;
+    return false;
+  }
+
+  HINTERNET session = ::WinHttpOpen(L"sakiyomi-update-check", access_type,
+                                    WINHTTP_NO_PROXY_NAME,
+                                    WINHTTP_NO_PROXY_BYPASS, 0);
+  if (session == nullptr) {
+    *detail = Detail("WinHttpOpen", ::GetLastError());
+    return false;
+  }
   ::WinHttpSetTimeouts(session, kTimeoutMs, kTimeoutMs, kTimeoutMs, kTimeoutMs);
+  // Ask for TLS 1.2 / 1.3 explicitly (older Windows 10 builds do not enable
+  // them for WinHTTP by default). If 1.3 is not known to this Windows, 1.2
+  // alone; if even that fails, keep the system default.
+  DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 |
+                    WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+  if (!::WinHttpSetOption(session, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols,
+                          sizeof(protocols))) {
+    protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+    ::WinHttpSetOption(session, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols,
+                       sizeof(protocols));
+  }
+
   bool ok = false;
   HINTERNET connect = ::WinHttpConnect(session, host, parts.nPort, 0);
   HINTERNET request = nullptr;
-  if (connect != nullptr) {
+  if (connect == nullptr) {
+    *detail = Detail("WinHttpConnect", ::GetLastError());
+  } else {
     request = ::WinHttpOpenRequest(connect, L"GET", path, nullptr,
                                    WINHTTP_NO_REFERER,
                                    WINHTTP_DEFAULT_ACCEPT_TYPES,
                                    WINHTTP_FLAG_SECURE);
+    if (request == nullptr) {
+      *detail = Detail("WinHttpOpenRequest", ::GetLastError());
+    }
   }
   if (request != nullptr) {
     const wchar_t* headers =
@@ -122,26 +155,36 @@ bool HttpGet(const std::string& url, const std::wstring& extra_headers,
                               : extra_headers.c_str();
     const DWORD header_len =
         extra_headers.empty() ? 0 : static_cast<DWORD>(extra_headers.size());
-    if (::WinHttpSendRequest(request, headers, header_len,
-                             WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-        ::WinHttpReceiveResponse(request, nullptr)) {
+    if (!::WinHttpSendRequest(request, headers, header_len,
+                              WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+      *detail = Detail("WinHttpSendRequest", ::GetLastError());
+    } else if (!::WinHttpReceiveResponse(request, nullptr)) {
+      *detail = Detail("WinHttpReceiveResponse", ::GetLastError());
+    } else {
       DWORD status = 0;
       DWORD size = sizeof(status);
-      if (::WinHttpQueryHeaders(
+      if (!::WinHttpQueryHeaders(
               request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
               WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
-              WINHTTP_NO_HEADER_INDEX) &&
-          status == 200) {
+              WINHTTP_NO_HEADER_INDEX)) {
+        *detail = Detail("WinHttpQueryHeaders", ::GetLastError());
+      } else if (status != 200) {
+        *detail = "HTTP " + std::to_string(status);
+        *failed_before_data = false;
+      } else {
         ok = true;
         char buffer[16384];
         while (true) {
           DWORD got = 0;
           if (!::WinHttpReadData(request, buffer, sizeof(buffer), &got)) {
+            *detail = Detail("WinHttpReadData", ::GetLastError());
             ok = false;
             break;
           }
           if (got == 0) break;
+          *failed_before_data = false;
           if (!sink(buffer, got)) {
+            *detail = "stopped (size limit or write error)";
             ok = false;
             break;
           }
@@ -153,6 +196,37 @@ bool HttpGet(const std::string& url, const std::wstring& extra_headers,
   if (connect != nullptr) ::WinHttpCloseHandle(connect);
   ::WinHttpCloseHandle(session);
   return ok;
+}
+
+// GET `url` (https only). The body goes to `sink`, which returns false to
+// stop (too big). Returns true only for HTTP 200 and a complete body. On
+// failure `*detail` says which call failed (with GetLastError) or the HTTP
+// status. It follows the system proxy settings (automatic detection first);
+// if that fails before any data arrived, it tries once more with the default
+// (netsh winhttp) proxy settings.
+bool HttpGet(const std::string& url, const std::wstring& extra_headers,
+             const std::function<bool(const char*, DWORD)>& sink,
+             std::string* detail) {
+  bool before_data = true;
+  if (HttpGetOnce(url, extra_headers, sink,
+                  WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, detail, &before_data)) {
+    return true;
+  }
+  if (!before_data) return false;
+  std::string first = *detail;
+  if (HttpGetOnce(url, extra_headers, sink, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                  detail, &before_data)) {
+    return true;
+  }
+  // Report the first failure (the one with the system settings), and the
+  // second one if it differs.
+  if (*detail != first) *detail = first + " / " + *detail;
+  return false;
+}
+
+std::wstring DetailLine(const std::string& detail) {
+  if (detail.empty()) return L"";
+  return L"\n（詳細: " + Widen(detail) + L"）";
 }
 
 bool Sha256OfFile(const std::wstring& file, std::string* hex) {
@@ -205,17 +279,22 @@ bool Sha256OfFile(const std::wstring& file, std::string* hex) {
 int RunUpdateCheck() {
   // 1. Ask for the latest release. Only this question is sent.
   std::string json;
+  std::string detail;
   const bool got = HttpGet(
       upd::kLatestReleaseApiUrl, L"Accept: application/vnd.github+json\r\n",
       [&json](const char* data, DWORD size) {
         if (json.size() + size > kMaxJsonBytes) return false;
         json.append(data, size);
         return true;
-      });
+      },
+      &detail);
   upd::ReleaseInfo info;
   if (!got || !upd::ParseLatestRelease(json, &info)) {
-    Say(L"確認できませんでした。\n\nネットワークにつながっているか確認して、"
-        L"もう一度試してください。",
+    if (got) detail = "release data could not be read";
+    Say((std::wstring(L"確認できませんでした。\n\nネットワークにつながっているか確認して、"
+                      L"もう一度試してください。") +
+         DetailLine(detail))
+            .c_str(),
         MB_ICONWARNING);
     return 0;
   }
@@ -254,18 +333,24 @@ int RunUpdateCheck() {
     return 0;
   }
   uint64_t total = 0;
+  std::string download_detail;
   const bool downloaded = HttpGet(
-      info.msi_url, L"", [&](const char* data, DWORD size) {
+      info.msi_url, L"",
+      [&](const char* data, DWORD size) {
         total += size;
         if (total > kMaxMsiBytes) return false;
         DWORD written = 0;
         return ::WriteFile(out, data, size, &written, nullptr) != 0 &&
                written == size;
-      });
+      },
+      &download_detail);
   ::CloseHandle(out);
   if (!downloaded || total == 0) {
     ::DeleteFileW(file.c_str());
-    Say(L"ダウンロードできませんでした。", MB_ICONWARNING);
+    Say((std::wstring(L"ダウンロードできませんでした。") +
+         DetailLine(download_detail))
+            .c_str(),
+        MB_ICONWARNING);
     return 0;
   }
 
@@ -322,18 +407,25 @@ int RunSmallLmDownload() {
   // GitHub release downloads can take a while; the idle timeouts of HttpGet
   // still apply to each read.
   uint64_t total = 0;
+  std::string detail;
   const bool downloaded = HttpGet(
-      sm::kUrl, L"", [&](const char* data, DWORD size) {
+      sm::kUrl, L"",
+      [&](const char* data, DWORD size) {
         total += size;
         if (total > static_cast<uint64_t>(sm::kBytes)) return false;
         DWORD written = 0;
         return ::WriteFile(out, data, size, &written, nullptr) != 0 &&
                written == size;
-      });
+      },
+      &detail);
   ::CloseHandle(out);
   if (!downloaded || total != static_cast<uint64_t>(sm::kBytes)) {
     ::DeleteFileW(part_path.c_str());
-    Say(L"ダウンロードできませんでした。\n\nネットワークを確認して、もう一度試してください。",
+    if (downloaded) detail = "size " + std::to_string(total);
+    Say((std::wstring(L"ダウンロードできませんでした。\n\n"
+                      L"ネットワークを確認して、もう一度試してください。") +
+         DetailLine(detail))
+            .c_str(),
         MB_ICONWARNING);
     return 0;
   }
