@@ -178,10 +178,14 @@ def main():
                "not counted): the same kinds of topics and applications, "
                "other sentences. \"repeating\": the measured conversations "
                "were typed once before (upper bound). conv ok = the live "
-               "conversion of a unit was exactly right.\n")
+               "conversion of a unit was exactly right. The first conv column "
+               "counts every unit typed in full (observe pass, same units in "
+               "every row); the second only the units still typed by hand in "
+               "the take pass (taken suggestions remove the easy ones, so it "
+               "is biased).\n")
     out.append("| configuration | state | after commit top-1 / top-3 | "
-               "2 kana | gray correct | KSR % | next-word picks | conv ok % |")
-    out.append("|---|---|---|---|---|---|---|---|")
+               "2 kana | gray correct | KSR % | next-word picks | conv ok % (every unit typed in full) | conv ok % (units left after picks, take pass) |")
+    out.append("|---|---|---|---|---|---|---|---|---|")
     for cfg in ("off", "all"):
       for tag in ("odd_cold", "odd_after_even", "odd_repeat"):
         o = [r for r in learn if r["config"] == cfg and r["tag"] == tag
@@ -191,10 +195,11 @@ def main():
         if not o or not t:
           continue
         o, t = o[0], t[0]
-        out.append("| %s | %s | %s / %s | %s / %s | %s%% | %s | %s | %s |" % (
+        out.append("| %s | %s | %s / %s | %s / %s | %s%% | %s | %s | %s | %s |" % (
             NAMES.get(cfg, cfg), TAGS[tag], o.get("zq_top1"), o.get("zq_top3"),
             o.get("p2_top1"), o.get("p2_top3"), o.get("gray_precision"),
-            t.get("ksr"), t.get("picks_zq"), t.get("conv_live_ok")))
+            t.get("ksr"), t.get("picks_zq"), o.get("conv_live_ok"),
+            t.get("conv_live_ok")))
     out.append("")
   print("\n".join(out))
 
