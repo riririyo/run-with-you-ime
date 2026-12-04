@@ -92,6 +92,15 @@ ABSL_FLAG(std::string, pass, "observe", "observe | take | chain");
 ABSL_FLAG(int32_t, limit, 0, "Use only the first N conversations (0 = all)");
 ABSL_FLAG(std::string, out, "", "Append one result line (key=value) here");
 ABSL_FLAG(bool, verbose, false, "Print every observation");
+ABSL_FLAG(std::string, conv_set, "",
+          "Conversion accuracy set (TSV, see make_conv_set.py) for --pass=conv");
+ABSL_FLAG(std::string, conv_name, "own", "Name of the conversion set (report)");
+ABSL_FLAG(std::string, measure, "all",
+          "Conversations that are measured: all | odd | even");
+ABSL_FLAG(std::string, warmup, "none",
+          "Conversations typed first with personal learning on, not counted: "
+          "none | even | odd | same (the measured ones, typed twice)");
+ABSL_FLAG(std::string, tag, "", "Label written into the result line");
 
 namespace mozc {
 namespace {
@@ -174,6 +183,68 @@ double Percentile(std::vector<double> v, double p) {
   return v[i];
 }
 
+void ClearLatencies() {
+  Latencies("key").clear();
+  Latencies("callback").clear();
+  Latencies("convert").clear();
+}
+
+struct ConvCase {
+  std::string id;
+  std::string category;
+  std::string context;
+  std::string romaji;
+  std::vector<std::string> expected;  // acceptable outputs
+};
+
+std::vector<ConvCase> LoadConvSet(const std::string& path) {
+  std::vector<ConvCase> out;
+  std::ifstream in(path);
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.empty() || line[0] == '#') continue;
+    std::vector<std::string> cols = absl::StrSplit(line, '\t');
+    if (cols.size() != 6) continue;
+    ConvCase c;
+    c.id = cols[0];
+    c.category = cols[1];
+    c.context = cols[2];
+    c.romaji = cols[3];
+    // cols[4] is the reading (hiragana, for humans reading the failures).
+    for (absl::string_view e : absl::StrSplit(cols[5], '|')) {
+      if (!e.empty()) c.expected.emplace_back(e);
+    }
+    if (!c.romaji.empty() && !c.expected.empty()) out.push_back(std::move(c));
+  }
+  return out;
+}
+
+// Edit distance over Unicode characters.
+size_t EditDistance(const std::string& a, const std::string& b) {
+  const std::vector<std::string> x = Util::SplitStringToUtf8Chars(a);
+  const std::vector<std::string> y = Util::SplitStringToUtf8Chars(b);
+  std::vector<size_t> prev(y.size() + 1);
+  std::vector<size_t> cur(y.size() + 1);
+  for (size_t j = 0; j <= y.size(); ++j) prev[j] = j;
+  for (size_t i = 1; i <= x.size(); ++i) {
+    cur[0] = i;
+    for (size_t j = 1; j <= y.size(); ++j) {
+      const size_t sub = prev[j - 1] + (x[i - 1] == y[j - 1] ? 0 : 1);
+      cur[j] = std::min({prev[j] + 1, cur[j - 1] + 1, sub});
+    }
+    std::swap(prev, cur);
+  }
+  return prev[y.size()];
+}
+
+struct ConvStat {
+  int64_t n = 0;
+  int64_t exact = 0;
+  int64_t live_exact = 0;
+  int64_t edits = 0;
+  int64_t ref_chars = 0;
+};
+
 struct Counter {
   int64_t n = 0;
   int64_t top1 = 0;
@@ -243,6 +314,14 @@ class Evaluator {
     auto engine = Engine::CreateEngine(std::make_unique<oss::OssDataManager>());
     if (!engine.ok()) return false;
     handler_ = std::make_unique<SessionHandler>(*std::move(engine));
+    SetupSession();
+    return true;
+  }
+
+  // A new session with the configuration of the user's setup. Used once for
+  // the typing passes and once per case for the conversion pass (no state
+  // is shared between cases).
+  void SetupSession() {
     session_ = handler_->NewSession();
     commands::Request request;
     config::Config config = config::ConfigHandler::GetCopiedConfig();
@@ -251,6 +330,10 @@ class Evaluator {
     // configuration; nothing else of Zenz is touched.
     config.set_use_live_conversion(true);
     config.set_use_zenz_live_correction(false);
+    if (pass_ == "conv") {
+      // Conversion accuracy: nothing learned from earlier cases.
+      config.set_history_learning_level(config::Config::READ_ONLY);
+    }
     const bool on = config_name_ != "off";
     request.set_zero_query_suggestion(on);
     config.set_run_with_you_continuation(on);
@@ -268,8 +351,75 @@ class Evaluator {
     on_cmd.mutable_input()->mutable_command()->set_type(
         commands::SessionCommand::TURN_ON_IME);
     session_->SendCommand(&on_cmd);
-    return true;
   }
+
+  void ResetStats() {
+    stats_ = Stats();
+    ClearLatencies();
+  }
+
+  // Sentence-level kana -> kanji conversion: every case is typed in romaji
+  // into a fresh session, then converted with Space (first candidate of
+  // every segment). The live conversion shown after the last key is
+  // compared too. Returns the per-category statistics.
+  void RunConv(const std::vector<ConvCase>& cases, const std::string& set_name,
+               const std::string& fail_out_path, std::string* fail_lines) {
+    std::ofstream fails;
+    if (!fail_out_path.empty()) fails.open(fail_out_path, std::ios::app);
+    for (const ConvCase& c : cases) {
+      SetupSession();
+      field_text_ = c.context;
+      app_ = "notepad.exe";
+      last_output_.Clear();
+      commands::Output out;
+      for (const char ch : c.romaji) out = SendChar(ch);
+      const std::string live = PreeditValue(out);
+      commands::Command conv;
+      FillContext(&conv);
+      const auto t0 = SteadyClock::now();
+      session_->Convert(&conv);
+      Latencies("convert").push_back(
+          std::chrono::duration<double, std::micro>(SteadyClock::now() - t0)
+              .count());
+      std::string got;
+      for (const auto& seg : conv.output().preedit().segment()) {
+        got += seg.value();
+      }
+      if (got.empty()) got = live;
+      size_t best_edits = 0;
+      size_t best_len = 1;
+      bool first = true;
+      bool exact = false;
+      bool live_exact = false;
+      for (const std::string& e : c.expected) {
+        if (e == got) exact = true;
+        if (e == live) live_exact = true;
+        const size_t d = EditDistance(e, got);
+        if (first || d < best_edits) {
+          best_edits = d;
+          best_len = std::max<size_t>(1, Chars(e));
+          first = false;
+        }
+      }
+      for (ConvStat* st : {&conv_total_, &conv_cat_[c.category]}) {
+        ++st->n;
+        if (exact) ++st->exact;
+        if (live_exact) ++st->live_exact;
+        st->edits += static_cast<int64_t>(best_edits);
+        st->ref_chars += static_cast<int64_t>(best_len);
+      }
+      if (!exact) {
+        const std::string row = absl::StrCat(
+            "fail\t", set_name, "\t", config_name_, "\t", c.category, "\t",
+            c.id, "\t", c.expected[0], "\t", got, "\t", live, "\n");
+        if (fails.is_open()) fails << row;
+        if (fail_lines != nullptr) *fail_lines += row;
+      }
+    }
+  }
+
+  const ConvStat& conv_total() const { return conv_total_; }
+  const std::map<std::string, ConvStat>& conv_cat() const { return conv_cat_; }
 
   void Run(const std::vector<Sentence>& sentences, int limit) {
     int current = -1;
@@ -686,6 +836,8 @@ class Evaluator {
   commands::Output last_output_;
   int skip_kana_ = 0;
   Stats stats_;
+  ConvStat conv_total_;
+  std::map<std::string, ConvStat> conv_cat_;
 };
 
 std::string Pct(int64_t a, int64_t b) {
@@ -697,6 +849,17 @@ std::string Pct(int64_t a, int64_t b) {
 }  // namespace
 }  // namespace mozc
 
+std::vector<mozc::Sentence> Filter(const std::vector<mozc::Sentence>& all,
+                                   const std::string& which) {
+  if (which == "all") return all;
+  const int parity = which == "odd" ? 1 : 0;
+  std::vector<mozc::Sentence> out;
+  for (const mozc::Sentence& s : all) {
+    if (s.conversation % 2 == parity) out.push_back(s);
+  }
+  return out;
+}
+
 int main(int argc, char** argv) {
   mozc::InitMozc(argv[0], &argc, &argv);
   const std::string profile = absl::GetFlag(FLAGS_profile);
@@ -705,21 +868,75 @@ int main(int argc, char** argv) {
     mozc::FileUtil::CreateDirectory(profile).IgnoreError();
     mozc::SystemUtil::SetUserProfileDirectory(profile);
   }
+  const std::string config = absl::GetFlag(FLAGS_config);
+  const std::string pass = absl::GetFlag(FLAGS_pass);
+  const std::string tag = absl::GetFlag(FLAGS_tag);
+  const std::string out_path = absl::GetFlag(FLAGS_out);
+  if (pass == "conv") {
+    const std::vector<mozc::ConvCase> cases =
+        mozc::LoadConvSet(absl::GetFlag(FLAGS_conv_set));
+    if (cases.empty()) {
+      std::cerr << "no cases in " << absl::GetFlag(FLAGS_conv_set) << "\n";
+      return 1;
+    }
+    mozc::Evaluator evaluator(config, pass);
+    if (!evaluator.Init()) {
+      std::cerr << "engine init error\n";
+      return 1;
+    }
+    const std::string set_name = absl::GetFlag(FLAGS_conv_name);
+    std::string fail_lines;
+    evaluator.RunConv(cases, set_name, absl::GetFlag(FLAGS_out), &fail_lines);
+    const mozc::ConvStat& t = evaluator.conv_total();
+    const std::vector<double>& cv = mozc::Latencies("convert");
+    std::string text = absl::StrCat(
+        "config=", config, " pass=conv set=", set_name, " n=", t.n,
+        " exact=", mozc::Pct(t.exact, t.n),
+        " live_exact=", mozc::Pct(t.live_exact, t.n),
+        " cer=", mozc::Pct(t.edits, t.ref_chars),
+        " convert_med_us=", absl::StrFormat("%.0f", mozc::Percentile(cv, 0.5)),
+        " convert_p95_us=", absl::StrFormat("%.0f", mozc::Percentile(cv, 0.95)),
+        "\n");
+    for (const auto& [cat, st] : evaluator.conv_cat()) {
+      absl::StrAppend(&text, "config=", config, " pass=convcat set=", set_name,
+                      " cat=", cat, " n=", st.n,
+                      " exact=", mozc::Pct(st.exact, st.n),
+                      " live_exact=", mozc::Pct(st.live_exact, st.n),
+                      " cer=", mozc::Pct(st.edits, st.ref_chars), "\n");
+    }
+    std::cout << "SAKIYOMI_CONV " << text << std::flush;
+    if (!out_path.empty()) {
+      std::ofstream f(out_path, std::ios::app);
+      f << text;
+    }
+    // Failures go to the screen too (the CI log) when no file was asked for.
+    if (out_path.empty()) std::cout << fail_lines;
+    return 0;
+  }
   const std::vector<mozc::Sentence> sentences =
       mozc::LoadEvalSet(absl::GetFlag(FLAGS_eval_set));
   if (sentences.empty()) {
     std::cerr << "no sentences in " << absl::GetFlag(FLAGS_eval_set) << "\n";
     return 1;
   }
-  const std::string config = absl::GetFlag(FLAGS_config);
-  const std::string pass = absl::GetFlag(FLAGS_pass);
   mozc::Evaluator evaluator(config, pass);
   if (!evaluator.Init()) {
     std::cerr << "engine init error\n";
     return 1;
   }
+  const int limit = absl::GetFlag(FLAGS_limit);
+  const std::vector<mozc::Sentence> measured =
+      Filter(sentences, absl::GetFlag(FLAGS_measure));
+  const std::string warm = absl::GetFlag(FLAGS_warmup);
+  if (warm != "none") {
+    // Typed first so that the personal learning (conversion history, learned
+    // next words, topic words per application) has something to work with;
+    // not counted.
+    evaluator.Run(warm == "same" ? measured : Filter(sentences, warm), limit);
+    evaluator.ResetStats();
+  }
   const auto t0 = mozc::SteadyClock::now();
-  evaluator.Run(sentences, absl::GetFlag(FLAGS_limit));
+  evaluator.Run(measured, limit);
   const double seconds =
       std::chrono::duration<double>(mozc::SteadyClock::now() - t0).count();
   const mozc::Stats& s = evaluator.stats();
@@ -727,6 +944,7 @@ int main(int argc, char** argv) {
   const std::vector<double>& cb = mozc::Latencies("callback");
 
   std::string line = absl::StrCat("config=", config, " pass=", pass);
+  if (!tag.empty()) absl::StrAppend(&line, " tag=", tag);
   if (pass == "chain") {
     absl::StrAppend(&line, " chains=", s.chains, " steps=", s.chain_steps,
                     " repeats=", s.chain_repeats, " recent=", s.chain_recent,
@@ -764,7 +982,7 @@ int main(int argc, char** argv) {
   for (const std::string& c : s.chain_examples) {
     std::cout << "SAKIYOMI_CHAIN " << c << std::endl;
   }
-  const std::string out = absl::GetFlag(FLAGS_out);
+  const std::string out = out_path;
   if (!out.empty()) {
     std::ofstream f(out, std::ios::app);
     f << line << "\n";

@@ -58,6 +58,15 @@ jobs:
         working-directory: ./src
         run: bazelisk build -c opt //evaluation/sakiyomi:sakiyomi_eval
 
+      # AJIMEE-Bench (azooKey) is CC BY-SA 3.0: it is cloned here for
+      # measurement only and never stored in the repository or the product.
+      - name: Fetch AJIMEE-Bench (measurement only)
+        continue-on-error: true
+        run: |
+          git clone --depth 1 https://github.com/azooKey/AJIMEE-Bench "$RUNNER_TEMP/ajimee"
+          python3 -I src/evaluation/sakiyomi/make_conv_set.py ajimee "$RUNNER_TEMP/ajimee" "$RUNNER_TEMP/ajimee_set.tsv"
+          echo "SAKIYOMI_AJIMEE_SET=$RUNNER_TEMP/ajimee_set.tsv" >> $GITHUB_ENV
+
       - name: Run the evaluation
         working-directory: ./src
         run: |
