@@ -108,6 +108,12 @@ class ContinuationDecoder {
   // `run_with_you_continuation`, on by default). When it is off nothing is
   // offered, recorded or boosted: the IME behaves like plain Mozkey.
   static bool IsEnabled(const ConversionRequest& request);
+  // Chain of taken candidates (see the .cc): true while the last commits were
+  // all taken from the offered list; with a word, true when it was one of them.
+  static bool InChain();
+  static bool InChain(absl::string_view word);
+  static void NoteChain(absl::string_view committed, int64_t now);
+  static void ClearChain();
 
   // True for words that are too short to be offered alone: one character, or
   // two characters without kanji (reading of 2 or less), and particles on

@@ -242,7 +242,8 @@ std::vector<Result> Predictor::PredictForDesktop(
     }
     // Run with you: never offer from the user history what is already in the
     // text just written (a chain of taken candidates must not loop).
-    if (ContinuationDecoder::IsEnabled(request)) {
+    if (ContinuationDecoder::IsEnabled(request) &&
+        ContinuationDecoder::InChain()) {
       const std::string preceding = ContinuationDecoder::PrecedingTextOf(request);
       const size_t kWindowBytes = 900;  // about 300 characters
       const absl::string_view recent =

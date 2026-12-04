@@ -35,7 +35,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <iostream>
 #include <memory>
 #include <set>
 #include <string>
@@ -96,6 +95,7 @@ class RunWithYouSessionTest : public testing::TestWithTempUserProfile {
  protected:
   void SetUp() override {
     TopicMemory::Global().Clear();
+    ContinuationDecoder::ClearChain();
     std::unique_ptr<Engine> engine = MockDataEngineFactory::Create().value();
     handler_ = std::make_unique<SessionHandler>(std::move(engine));
     session_ = handler_->NewSession();
@@ -194,14 +194,6 @@ TEST_F(RunWithYouSessionTest, ChainOfTakenCandidatesNeverRepeats) {
       }
       const auto& first = command.output().candidate_window().candidate(0);
       const std::string value = first.value();
-      {
-        std::string all;
-        for (const auto& c : command.output().candidate_window().candidate()) {
-          all += c.value() + ",";
-        }
-        std::cerr << "RWY_CHAIN click=" << by_click << " step=" << step
-                  << " field=" << field << " cands=" << all << std::endl;
-      }
       EXPECT_TRUE(taken.insert(value).second)
           << "repeated " << value << " by_click=" << by_click;
       const uint32_t id = first.id();

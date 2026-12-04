@@ -90,13 +90,25 @@ constexpr size_t kContextWords = 6;
 constexpr double kToneUnit = 60.0;
 // A tone word typed within this many characters is not offered again.
 constexpr size_t kToneRepeatWindowChars = 20;
-constexpr size_t kLongToneChars = 5;
 constexpr int kBaseWcost = 700;
 constexpr int kWcostStep = 100;
 
 bool EndsWith(absl::string_view s, absl::string_view suffix) {
   return s.size() >= suffix.size() &&
          s.substr(s.size() - suffix.size()) == suffix;
+}
+
+// Chain of taken candidates: words that were taken from the offered list, one
+// after the other. A commit of anything else (typed text) ends the chain.
+// RAM only, ends after kChainSeconds without a commit.
+constexpr int64_t kChainSeconds = 120;
+struct ChainState {
+  std::vector<std::string> words;
+  int64_t last = 0;
+};
+ChainState& Chain() {
+  static ChainState state;
+  return state;
 }
 
 std::string LastChars(absl::string_view text, size_t n) {
@@ -260,6 +272,36 @@ std::string ContinuationDecoder::PrecedingTextOf(
 }
 
 // static
+bool ContinuationDecoder::InChain() {
+  const ChainState& c = Chain();
+  return !c.words.empty() && NowSeconds() - c.last <= kChainSeconds;
+}
+
+// static
+bool ContinuationDecoder::InChain(absl::string_view word) {
+  if (!InChain()) return false;
+  const ChainState& c = Chain();
+  return std::find(c.words.begin(), c.words.end(), word) != c.words.end();
+}
+
+// static
+void ContinuationDecoder::NoteChain(absl::string_view committed,
+                                    int64_t now) {
+  ChainState& c = Chain();
+  if (!c.words.empty() && now - c.last > kChainSeconds) c.words.clear();
+  if (!committed.empty() && ContinuationUser::WasShownRecently(committed)) {
+    c.words.emplace_back(committed);
+    if (c.words.size() > 32) c.words.erase(c.words.begin());
+    c.last = now;
+  } else {
+    c.words.clear();
+  }
+}
+
+// static
+void ContinuationDecoder::ClearChain() { Chain().words.clear(); }
+
+// static
 bool ContinuationDecoder::IsEnabled(const ConversionRequest& request) {
   return request.config().run_with_you_continuation();
 }
@@ -335,14 +377,10 @@ std::vector<std::pair<std::string, double>> ContinuationDecoder::Suggest(
     const std::string tone_recent = LastChars(history, kToneRepeatWindowChars);
     for (const auto& [word, score] :
          AppTone::Words(context.tone, EndsSentence(history))) {
-      // Short endings (です, w) may come back soon; long phrases
-      // (よろしくお願いいたします) count against the whole repeat window, so
-      // a chain of taken candidates cannot cycle through three of them.
       if (tone_recent.find(word) != std::string::npos) continue;
-      if (Util::CharsLen(word) >= kLongToneChars &&
-          recent.find(word) != std::string::npos) {
-        continue;
-      }
+      // Words taken from the list in a row (a chain) are never offered again,
+      // however long ago in the chain they were taken.
+      if (InChain(word)) continue;
       tone_scores[word] = score / kToneUnit;
       scores[word] += score / kToneUnit;
     }
@@ -558,6 +596,11 @@ void ContinuationDecoder::RecordCommit(
     NoteRecorded(all);
   }
   const int64_t now = NowSeconds();
+  {
+    std::string all;
+    for (const Result& r : committed) absl::StrAppend(&all, r.value);
+    NoteChain(all, now);
+  }
   const std::string app =
       AppTone::NormalizeExeName(request.context().application_exe_name());
   // Nothing is learned or remembered here. What was offered is forgotten, so
