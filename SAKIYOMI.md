@@ -933,6 +933,22 @@ counted. Caveat: "conv ok" counts only units that were typed (units taken from a
 suggestion are not counted), so it is not comparable between rows where many units
 were taken.
 
+### C. Conversion data and ranking
+
+Generated collocation pairs (from the license-clean corpus, `tools/dictionary/gen_collocations.py`) were appended to `collocation.txt`. Zenz off, own set: 85.2% -> 92.4% exact, CER 2.3 -> 1.6 (the own set is self-written, so optimistic). AJIMEE (CI-only) unchanged at 54.0% exact / CER 5.1: the remaining AJIMEE errors are mostly homophones that need real context (Zenz or a bigger model), not data tweaks. Still weak in the own set: names in sentences (name_sentence 77.8%), numbers (76.9%).
+
+### Live conversion confidence rule (display only)
+
+`run_with_you_live_confidence` (config, 0 = off, 1 careful, 2, 3 strong). Only live conversion is touched (`live_preferences`); Space conversion keeps every kanji candidate. Measured live exact (own / gibberish / AJIMEE): off 92.4 / 82.5 / 54.0; level 1 91.4 / 82.5 / 48.9; level 2 89.3 / 82.5 / 44.3; level 3 85.2 / 86.0 / 40.2. Space-conversion accuracy is identical in all levels, speed unchanged. Result: it costs correct live conversions on normal text and fixes little gibberish, so the default stays OFF (0). The code and setting remain for later tuning.
+
+### D. License-clean continuation tables
+
+The Wikipedia-derived (CC BY-SA) tables are replaced by tables generated from `src/data/continuation/corpus/` (own text BSD plus Tatoeba CC BY 2.0 FR, offensive words blocklisted, overlap with the eval set checked by `tools/run_with_you/check_overlap`). 4,243 assoc / 3,395 flow entries. Harness (all on): after-commit top-1/3 6.4 / 8.0 (before: tone words only, ~same), gray correct 37.5%, KSR 5.6, chain check 0 loops. Static tables add roughly 1%; most hits come from tone words and personal learning. Unit tests no longer depend on the generated tables (`SetBuiltInRowsForTest`).
+
+### Not done
+
+Zenz-on in CI: the Linux Zenz runtime is experimental, so no Zenz CI config.
+
 ## Data licenses
 `src/data/continuation/*.inc`: built from text written for this project (BSD-3-Clause)
 and the Japanese sentences of Tatoeba (CC BY 2.0 FR, attribution in
