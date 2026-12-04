@@ -75,9 +75,29 @@ jobs:
           ROOT=$PWD
           mkdir -p ../smalllm && cd ../smalllm
           # llama.cpp: prebuilt binaries and the matching source (converter).
-          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/ggml-org/llama.cpp/releases/latest -o release.json || { echo "no llama.cpp release info (skipped)"; exit 0; }
-          python3 -I -c "import json; d=json.load(open('release.json')); print('llama.cpp', d.get('tag_name')); [print('  asset', a['name']) for a in d.get('assets', [])]"
-          ASSET=$(python3 -I -c "import json; d=json.load(open('release.json')); print(next((a['browser_download_url'] for a in d['assets'] if 'ubuntu' in a['name'] and 'x64' in a['name'] and not any(x in a['name'] for x in ('vulkan','rocm','openvino','sycl','cuda','s390x','arm'))), ''))")
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=30 -o releases.json || { echo "no llama.cpp release info (skipped)"; exit 0; }
+          python3 -I - <<'PY'
+          import json
+          rels = json.load(open('releases.json'))
+          pick = None
+          for r in rels:
+              names = [a['name'] for a in r.get('assets', [])]
+              print('release', r.get('tag_name'), len(names), 'assets')
+              if pick is None:
+                  for a in r['assets']:
+                      n = a['name']
+                      if 'ubuntu' in n and 'x64' in n and n.endswith(('.tar.gz', '.zip')) and not any(x in n for x in ('vulkan','rocm','openvino','sycl','cuda','s390x','arm')):
+                          pick = (r, a)
+                          break
+          if pick:
+              json.dump(pick[0], open('release.json', 'w'))
+              open('asset.txt', 'w').write(pick[1]['browser_download_url'])
+              print('picked', pick[1]['name'])
+          else:
+              open('asset.txt', 'w').write('')
+              open('release.json', 'w').write('{"tarball_url": ""}')
+          PY
+          ASSET=$(cat asset.txt)
           SRC=$(python3 -I -c "import json; print(json.load(open('release.json'))['tarball_url'])")
           [ -n "$ASSET" ] || { echo "no llama.cpp binary found (skipped)"; exit 0; }
           curl -fsSL -o llama.pkg "$ASSET" || exit 0
