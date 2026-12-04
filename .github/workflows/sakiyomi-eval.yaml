@@ -116,6 +116,7 @@ jobs:
             pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu || { echo "torch install failed (skipped)"; exit 0; }
             pip install --quiet huggingface_hub sentencepiece protobuf numpy transformers safetensors gguf || { echo "pip failed (skipped)"; exit 0; }
             pip install --quiet -r src/requirements/requirements-convert_hf_to_gguf.txt 2>/dev/null
+            pip install --quiet -U "protobuf>=5.28" 2>/dev/null
             mkdir -p work
             LD_LIBRARY_PATH="$(dirname "$QUANT")" python "$ROOT/tools/run_with_you/make_small_lm_gguf.py" work "$PWD/src" "$QUANT" || { echo "model build failed (skipped)"; exit 0; }
             mv work/llm-jp-3-150m-Q4_K_M.gguf model.gguf || exit 0
