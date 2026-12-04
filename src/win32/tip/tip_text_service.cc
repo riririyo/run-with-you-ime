@@ -271,8 +271,9 @@ std::string GetMozcToolCommand(TipLangBarCallback::ItemId menu_id) {
       // Open the dictionary tool.
       return "dictionary_tool";
     case TipLangBarCallback::kWordRegister:
-      // Open the word register dialog.
-      return "word_register_dialog";
+      // sakiyomi: the small "reading + word" dialog. The detailed dictionary
+      // tool stays in its own menu item.
+      return "word_register_dialog --quick=true";
     case TipLangBarCallback::kCopyHistory:
     case TipLangBarCallback::kMyInfo:
       // Run with you: open the "Run with you" tab of the settings dialog.

@@ -51,6 +51,8 @@
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "request/conversion_request.h"
+#include "rewriter/kana_helpers.h"
+#include "rewriter/sentence_rewrite.h"
 
 namespace mozc {
 namespace {
@@ -236,6 +238,181 @@ int RunWithYouRewriter::capability(const ConversionRequest& request) const {
   return RewriterInterface::ALL;
 }
 
+namespace {
+// Stage 4: the rewrite menu. A selection that was reconverted (the composer
+// keeps the selected text as `source_text`) gets rewrite candidates first.
+//   * One segment (a short selection): the rewrites are put before the usual
+//     candidates, which all stay.
+//   * Several segments (a sentence): the segments are merged into one so that
+//     a whole-sentence rewrite can be committed. The list is: rewrites, the
+//     original text, the converter's own whole result. Esc still returns the
+//     original text. When no rule applies nothing is touched, so ordinary
+//     reconversion of a word or phrase keeps its per-segment candidates.
+bool AddRewriteMenu(const ConversionRequest& request, Segments* segments) {
+  if (request.request_type() != ConversionRequest::CONVERSION) return false;
+  if (!request.config().run_with_you_rewrite_menu()) return false;
+  const std::string source(request.composer().source_text());
+  if (source.empty()) return false;
+  const size_t count = segments->conversion_segments_size();
+  if (count == 0) return false;
+
+  rewrite::Context context;
+  AppTone::MaybeLoadUserData();
+  const std::string exe = request.context().application_exe_name();
+  context.app_tone = AppTone::ToneName(
+      AppTone::Resolve(exe, request.context().foreground_window_title()));
+  const std::string app = AppTone::NormalizeExeName(exe);
+  for (const auto& [word, weight] :
+       TopicMemory::Global().Topics(NowSeconds(), kMaxTopicWords, app)) {
+    context.topic_words.push_back(word);
+  }
+  const std::vector<rewrite::Suggestion> suggestions =
+      rewrite::Suggest(source, context);
+  if (suggestions.empty()) return false;
+
+  Segment* first = segments->mutable_conversion_segment(0);
+  if (first->candidates_size() == 0) return false;
+  constexpr uint32_t kAttrs = converter::Attribute::NO_LEARNING |
+                              converter::Attribute::NO_VARIANTS_EXPANSION |
+                              converter::Attribute::NO_MODIFICATION;
+  auto fill = [&](converter::Candidate* c, const converter::Candidate& base,
+                  const std::string& key, const std::string& value,
+                  const std::string& description) {
+    *c = base;
+    c->key = key;
+    c->content_key = key;
+    c->value = value;
+    c->content_value = value;
+    c->description = description;
+    c->attributes = kAttrs;
+    c->consumed_key_size = 0;
+    c->converted_segment_count = 1;
+    c->inner_segment_boundary.clear();
+  };
+
+  if (count == 1) {
+    const converter::Candidate base = first->candidate(0);
+    const std::string key(first->key());
+    int index = 0;
+    for (const rewrite::Suggestion& s : suggestions) {
+      converter::Candidate* c = first->insert_candidate(index);
+      if (c == nullptr) continue;
+      fill(c, base, key, s.value, s.description);
+      ++index;
+    }
+    return index > 0;
+  }
+
+  // Several segments: merge into one.
+  std::string whole_key;
+  std::string converter_result;
+  for (size_t i = 0; i < count; ++i) {
+    const Segment& seg = segments->conversion_segment(i);
+    if (seg.candidates_size() == 0) return false;
+    whole_key.append(seg.key());
+    converter_result += seg.candidate(0).value;
+  }
+  converter::Candidate base = first->candidate(0);
+  base.rid = segments->conversion_segment(count - 1).candidate(0).rid;
+  std::vector<converter::Candidate> metas(first->meta_candidates().begin(),
+                                          first->meta_candidates().end());
+  for (size_t i = 1; i < count; ++i) {
+    const Segment& seg = segments->conversion_segment(i);
+    if (seg.meta_candidates_size() != metas.size()) {
+      metas.clear();
+      break;
+    }
+    for (size_t k = 0; k < metas.size(); ++k) {
+      metas[k].value += seg.meta_candidate(k).value;
+      metas[k].content_value = metas[k].value;
+    }
+  }
+  const size_t history = segments->history_segments_size();
+  segments->erase_segments(history + 1, count - 1);
+  first = segments->mutable_conversion_segment(0);
+  first->clear_candidates();
+  first->clear_meta_candidates();
+  first->set_key(whole_key);
+  for (converter::Candidate& m : metas) {
+    m.key = whole_key;
+    m.content_key = whole_key;
+    *first->add_meta_candidate() = m;
+  }
+  auto add = [&](const std::string& value, const std::string& description) {
+    for (size_t i = 0; i < first->candidates_size(); ++i) {
+      if (first->candidate(i).value == value) return;
+    }
+    converter::Candidate* c = first->add_candidate();
+    if (c == nullptr) return;
+    fill(c, base, whole_key, value, description);
+  };
+  for (const rewrite::Suggestion& s : suggestions) {
+    add(s.value, s.description);
+  }
+  add(source, "元の文");
+  add(converter_result, "");
+  return true;
+}
+}  // namespace
+
+namespace {
+// Stage 4: auxiliary words (ていい, てください, こと, とき, ところ) get the
+// hiragana form (the reading itself) as the first candidate. With live
+// conversion on, the live result is the first candidate of the same list and
+// must not change, so the hiragana goes second there. Runs before the
+// per-application learning, so a choice the user made twice still wins.
+bool ApplyKanaHelpers(const ConversionRequest& request, Segments* segments) {
+  const bool live = request.config().use_live_conversion();
+  const size_t target = live ? 1 : 0;
+  bool changed = false;
+  for (size_t i = 0; i < segments->conversion_segments_size(); ++i) {
+    Segment* segment = segments->mutable_conversion_segment(i);
+    if (segment->candidates_size() == 0 || segment->key().empty()) continue;
+    std::string preceding;
+    if (i == 0) {
+      const absl::string_view text = request.context().preceding_text();
+      preceding = std::string(text.size() > 12 ? text.substr(text.size() - 12)
+                                                : text);
+    } else {
+      const Segment& previous = segments->conversion_segment(i - 1);
+      if (previous.candidates_size() > 0) {
+        preceding = previous.candidate(0).value;
+      }
+    }
+    const std::string key(segment->key());
+    if (!rewrite::IsAuxiliaryKana(preceding, key)) continue;
+    if (segment->candidate(0).attributes &
+        converter::Attribute::COMMAND_CANDIDATE) {
+      continue;
+    }
+    const size_t limit = std::min(target, segment->candidates_size() - 1);
+    // Already in place (or before it).
+    bool found = false;
+    for (size_t k = 0; k < segment->candidates_size(); ++k) {
+      if (segment->candidate(k).value != key) continue;
+      found = true;
+      if (k > limit) {
+        segment->move_candidate(static_cast<int>(k), static_cast<int>(limit));
+        changed = true;
+      }
+      break;
+    }
+    if (found) continue;
+    for (size_t m = 0; m < segment->meta_candidates_size(); ++m) {
+      if (segment->meta_candidate(m).value != key) continue;
+      const converter::Candidate meta = segment->meta_candidate(m);
+      converter::Candidate* inserted =
+          segment->insert_candidate(static_cast<int>(limit));
+      if (inserted == nullptr) break;
+      *inserted = meta;
+      changed = true;
+      break;
+    }
+  }
+  return changed;
+}
+}  // namespace
+
 bool RunWithYouRewriter::Rewrite(const ConversionRequest& request,
                                  Segments* segments) const {
   if (segments == nullptr || segments->conversion_segments_size() == 0) {
@@ -244,6 +421,18 @@ bool RunWithYouRewriter::Rewrite(const ConversionRequest& request,
   if (!Enabled(request)) return false;
   const config::Config& config = request.config();
   bool changed = false;
+
+  // 0. Rewrite menu for a reconverted selection (stage 4). When it applies,
+  //    the rest (per-reading learning, typo, extra candidates) is skipped:
+  //    the text is a selected sentence, not typed kana.
+  if (AddRewriteMenu(request, segments)) return true;
+
+  // 0b. Auxiliary words in hiragana first (stage 4); the per-application
+  //     learning below can still override it.
+  if (config.run_with_you_kana_helpers() &&
+      request.request_type() == ConversionRequest::CONVERSION) {
+    if (ApplyKanaHelpers(request, segments)) changed = true;
+  }
 
   // 1. The usual choice of this application (conversion, including live
   //    conversion, only).

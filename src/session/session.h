@@ -205,6 +205,9 @@ class Session {
   bool CommitNotTriggeringZeroQuerySuggest(commands::Command* command);
   bool CommitFirstSuggestion(mozc::commands::Command* command);
   bool CommitSuggestionAt(int index, mozc::commands::Command* command);
+  // Run with you: Ctrl+Delete while the "next word" list is shown adds the
+  // first candidate to continuation_suppress.tsv and refreshes the list.
+  bool SuppressFirstSuggestion(mozc::commands::Command* command);
   // Select a candidate located by input.command.id and commit.
   bool CommitCandidate(mozc::commands::Command* command);
 

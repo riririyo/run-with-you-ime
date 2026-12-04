@@ -59,6 +59,9 @@
 
 ABSL_FLAG(std::string, mode, "about_dialog", "mozc_tool mode");
 // Run with you: opens the config dialog on its "Run with you" tab.
+ABSL_FLAG(bool, quick, false,
+          "word_register_dialog: show only the reading and the word "
+          "(part of speech is a noun, first user dictionary)");
 ABSL_FLAG(std::string, config_tab, "",
           "tab of the config dialog to open (run_with_you)");
 ABSL_FLAG(std::string, windows_ime_icon_style, "default",
@@ -319,6 +322,9 @@ int RunMozcTool(int argc, char *argv[]) {
   } else if (absl::GetFlag(FLAGS_mode) == "dictionary_cost_inspector") {
     return RunDictionaryCostInspector(argc, argv);
   } else if (absl::GetFlag(FLAGS_mode) == "word_register_dialog") {
+    if (absl::GetFlag(FLAGS_quick)) {
+      qputenv("RUN_WITH_YOU_QUICK_WORD", "1");
+    }
     return RunWordRegisterDialog(argc, argv);
   } else if (absl::GetFlag(FLAGS_mode) == "error_message_dialog") {
     return RunErrorMessageDialog(argc, argv);

@@ -302,6 +302,14 @@ message Config {
   }
   optional InlineCompletionAcceptKey run_with_you_inline_accept_key = 1081
       [default = INLINE_ACCEPT_ENTER];
+  // sakiyomi stage 4: rewrite menu. Selecting a sentence and pressing the
+  // reconversion key adds rewrite candidates (polite / casual / short / for a
+  // boss / colleague / junior); the normal reconversion candidates stay.
+  optional bool run_with_you_rewrite_menu = 1082 [default = true];
+  // sakiyomi stage 4: auxiliary words (ていい / てください / こと / とき /
+  // ところ ...) get their hiragana form as the first conversion candidate.
+  // Live conversion output is not changed, only the candidate order.
+  optional bool run_with_you_kana_helpers = 1083 [default = true];
 
   // The style of candidate selection shortcut.
   // Note that if the current Request has SpecialRomajiTable (== the keyevent

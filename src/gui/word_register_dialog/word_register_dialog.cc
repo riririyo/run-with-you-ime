@@ -193,6 +193,27 @@ WordRegisterDialog::WordRegisterDialog()
   UpdateUIStatus();
   GuiUtil::ReplaceWidgetLabels(this);
 
+  // sakiyomi: a small dialog with only the reading and the word. The part of
+  // speech is the default (noun) and the word goes to the first user
+  // dictionary, both already selected above. The detailed dictionary tool is
+  // a separate menu item.
+  if (qEnvironmentVariableIsSet("RUN_WITH_YOU_QUICK_WORD")) {
+    PartOfSpeechlabel->hide();
+    PartOfSpeechcomboBox->hide();
+    Dictionarylabel->hide();
+    DictionarycomboBox->hide();
+    LaunchDictionaryToolpushButton->hide();
+    setWindowTitle(QString::fromUtf8("単語登録"));
+    WordlineEdit->setPlaceholderText(QString::fromUtf8("登録したい言葉"));
+    ReadinglineEdit->setPlaceholderText(QString::fromUtf8("読み（ひらがな）"));
+    QAbstractButton* ok =
+        WordRegisterDialogbuttonBox->button(QDialogButtonBox::Ok);
+    if (ok != nullptr) ok->setText(QString::fromUtf8("登録"));
+    setMinimumSize(0, 0);
+    setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+    adjustSize();
+  }
+
   // Turn on IME
   EnableIME();
 }

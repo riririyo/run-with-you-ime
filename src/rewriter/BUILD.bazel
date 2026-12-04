@@ -1593,11 +1593,45 @@ mozc_cc_test(
 )
 
 mozc_cc_library(
+    name = "kana_helpers",
+    srcs = ["kana_helpers.cc"],
+    hdrs = ["kana_helpers.h"],
+)
+
+mozc_cc_test(
+    name = "kana_helpers_test",
+    size = "small",
+    srcs = ["kana_helpers_test.cc"],
+    deps = [
+        ":kana_helpers",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_library(
+    name = "sentence_rewrite",
+    srcs = ["sentence_rewrite.cc"],
+    hdrs = ["sentence_rewrite.h"],
+)
+
+mozc_cc_test(
+    name = "sentence_rewrite_test",
+    size = "small",
+    srcs = ["sentence_rewrite_test.cc"],
+    deps = [
+        ":sentence_rewrite",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_library(
     name = "run_with_you_rewriter",
     srcs = ["run_with_you_rewriter.cc"],
     hdrs = ["run_with_you_rewriter.h"],
     deps = [
+        ":kana_helpers",
         ":rewriter_interface",
+        ":sentence_rewrite",
         "//base:clock",
         "//converter:attribute",
         "//converter:segments",

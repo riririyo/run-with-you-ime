@@ -59,6 +59,7 @@
 #include "engine/pinned_candidate_store.h"
 #include "protocol/commands.pb.h"
 #include "prediction/continuation_decoder.h"
+#include "prediction/continuation_user.h"
 #include "prediction/personal_memory.h"
 #include "session/inline_completion.h"
 #include "request/conversion_request.h"
@@ -2941,6 +2942,8 @@ bool Session::ExecutePrecompositionCommand(
       return CommitSuggestionAt(1, command);
     case keymap::PrecompositionState::COMMIT_SUGGESTION_3:
       return CommitSuggestionAt(2, command);
+    case keymap::PrecompositionState::SUPPRESS_FIRST_SUGGESTION:
+      return SuppressFirstSuggestion(command);
     case keymap::PrecompositionState::PREDICT_AND_CONVERT:
       return PredictAndConvert(command);
 
@@ -9807,6 +9810,28 @@ bool Session::CommitHead(size_t count, commands::Command* command) {
   context_->mutable_converter()->CommitHead(count, context_->composer(),
                                             &committed_size);
   context_->mutable_composer()->DeleteRange(0, committed_size);
+  Output(command);
+  return true;
+}
+
+bool Session::SuppressFirstSuggestion(commands::Command* command) {
+  if (context_->state() != ImeContext::PRECOMPOSITION ||
+      !context_->converter().CheckState(EngineConverterInterface::SUGGESTION)) {
+    return DoNothing(command);
+  }
+  commands::Output shown;
+  context_->converter().FillOutput(context_->composer(), &shown);
+  if (!shown.has_candidate_window() ||
+      shown.candidate_window().candidate_size() == 0) {
+    return DoNothing(command);
+  }
+  const std::string value = shown.candidate_window().candidate(0).value();
+  // Only words that were really offered as continuation candidates.
+  if (!prediction::ContinuationUser::SuppressIfShown(value)) {
+    return DoNothing(command);
+  }
+  command->mutable_output()->set_consumed(true);
+  Suggest(command->input());
   Output(command);
   return true;
 }

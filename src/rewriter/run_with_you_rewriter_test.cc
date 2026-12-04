@@ -411,7 +411,7 @@ TEST_F(RunWithYouRewriterTest, TypoSuggestionIsAddedAfterTheFirstCandidate) {
               config),
       &segments));
   const std::vector<std::string> values = Values(segments);
-  ASSERT_GE(values.size(), 3);
+  ASSERT_GE(values.size(), 3u);
   EXPECT_EQ(values[0], "再夜p");
   EXPECT_EQ(values[1], "最初");
   EXPECT_EQ(segments.conversion_segment(0).candidate(1).description, "もしかして");
@@ -458,6 +458,193 @@ TEST_F(RunWithYouRewriterTest, RetypedSlipIsLearnedAndShownFirstNextTime) {
               config),
       &again);
   EXPECT_EQ(Values(again)[1], "最初");
+}
+
+// ---------------------------------------------------------------------------
+// Stage 4: the rewrite menu (reconversion of a selected sentence).
+static ConversionRequest ReconvertRequest(const std::string& source,
+                                          const std::string& exe,
+                                          const config::Config& config) {
+  commands::Context context;
+  if (!exe.empty()) context.set_application_exe_name(exe);
+  composer::Composer composer;
+  composer.set_source_text(source);
+  return ConversionRequestBuilder()
+      .SetComposer(composer)
+      .SetContext(context)
+      .SetConfig(config)
+      .SetRequestType(ConversionRequest::CONVERSION)
+      .Build();
+}
+
+static Segments ThreeSegments() {
+  Segments segments;
+  const char* keys[] = {"ぶちょうが", "しりょうを", "みました"};
+  const char* values[] = {"部長が", "資料を", "見ました"};
+  for (int i = 0; i < 3; ++i) {
+    Segment* segment = segments.push_back_segment();
+    segment->set_key(keys[i]);
+    converter::Candidate* c = segment->add_candidate();
+    c->key = keys[i];
+    c->content_key = keys[i];
+    c->value = values[i];
+    c->content_value = values[i];
+    c->cost = 1000;
+  }
+  return segments;
+}
+
+TEST_F(RunWithYouRewriterTest, RewriteMenuMergesASentenceAndPutsRewritesFirst) {
+  config::Config config;
+  Segments segments = ThreeSegments();
+  EXPECT_TRUE(rewriter_.Rewrite(
+      ReconvertRequest("部長が資料を見ました。", "outlook.exe", config),
+      &segments));
+  ASSERT_EQ(segments.conversion_segments_size(), 1u);
+  const std::vector<std::string> values = Values(segments);
+  ASSERT_GE(values.size(), 3u);
+  // The guessed addressee (boss, from the word in the sentence) is first.
+  EXPECT_EQ(values[0], "部長が資料をご覧になりました。");
+  const Segment& segment = segments.conversion_segment(0);
+  EXPECT_EQ(segment.key(), "ぶちょうがしりょうをみました");
+  EXPECT_NE(segment.candidate(0).description.find("おすすめ"),
+            std::string::npos);
+  // The original text and the converter's own result stay on the list.
+  bool original = false;
+  bool converter_result = false;
+  for (const std::string& v : values) {
+    if (v == "部長が資料を見ました。") original = true;
+    if (v == "部長が資料を見ました") converter_result = true;
+  }
+  EXPECT_TRUE(original);
+  EXPECT_TRUE(converter_result);
+  // Nothing of it is learned.
+  EXPECT_TRUE(segment.candidate(0).attributes &
+              converter::Attribute::NO_LEARNING);
+}
+
+TEST_F(RunWithYouRewriterTest, RewriteMenuLeavesPlainReconversionAlone) {
+  config::Config config;
+  // A word the rules do not rewrite: the per-segment candidates stay.
+  Segments segments = ThreeSegments();
+  EXPECT_FALSE(rewriter_.Rewrite(
+      ReconvertRequest("部長資料", "outlook.exe", config), &segments));
+  EXPECT_EQ(segments.conversion_segments_size(), 3u);
+  // No source text (ordinary typing): nothing.
+  Segments typed = ThreeSegments();
+  rewriter_.Rewrite(
+      Request(ConversionRequest::CONVERSION, "notepad.exe", "", "", config),
+      &typed);
+  EXPECT_EQ(typed.conversion_segments_size(), 3u);
+}
+
+TEST_F(RunWithYouRewriterTest, RewriteMenuOffBySetting) {
+  config::Config config;
+  config.set_run_with_you_rewrite_menu(false);
+  Segments segments = ThreeSegments();
+  rewriter_.Rewrite(
+      ReconvertRequest("部長が資料を見ました。", "outlook.exe", config),
+      &segments);
+  EXPECT_EQ(segments.conversion_segments_size(), 3u);
+  config.set_run_with_you_rewrite_menu(true);
+  config.set_run_with_you_continuation(false);
+  Segments master_off = ThreeSegments();
+  rewriter_.Rewrite(
+      ReconvertRequest("部長が資料を見ました。", "outlook.exe", config),
+      &master_off);
+  EXPECT_EQ(master_off.conversion_segments_size(), 3u);
+}
+
+TEST_F(RunWithYouRewriterTest, RewriteMenuSingleSegmentKeepsUsualCandidates) {
+  config::Config config;
+  Segments segments = OneSegment("あしたはいくよ", {"明日は行くよ"});
+  EXPECT_TRUE(rewriter_.Rewrite(
+      ReconvertRequest("明日は行くよ", "notepad.exe", config), &segments));
+  const std::vector<std::string> values = Values(segments);
+  ASSERT_GE(values.size(), 2u);
+  EXPECT_EQ(values[0], "明日は行きますよ");
+  EXPECT_EQ(values.back(), "明日は行くよ");
+}
+
+// ---------------------------------------------------------------------------
+// Stage 4: auxiliary words in hiragana.
+static Segments TeMoIi() {
+  Segments segments;
+  auto add = [&](const char* key, std::vector<const char*> values) {
+    Segment* segment = segments.push_back_segment();
+    segment->set_key(key);
+    for (const char* v : values) {
+      converter::Candidate* c = segment->add_candidate();
+      c->key = key;
+      c->content_key = key;
+      c->value = v;
+      c->content_value = v;
+      c->cost = 1000;
+    }
+  };
+  add("たべても", {"食べても"});
+  add("いい", {"良い", "好い", "いい"});
+  return segments;
+}
+
+TEST_F(RunWithYouRewriterTest, KanaHelpersPutHiraganaFirst) {
+  config::Config config;
+  Segments segments = TeMoIi();
+  EXPECT_TRUE(rewriter_.Rewrite(
+      Request(ConversionRequest::CONVERSION, "notepad.exe", "", "", config),
+      &segments));
+  EXPECT_EQ(segments.conversion_segment(1).candidate(0).value, "いい");
+  // The first segment is untouched.
+  EXPECT_EQ(segments.conversion_segment(0).candidate(0).value, "食べても");
+}
+
+TEST_F(RunWithYouRewriterTest, KanaHelpersKeepTheLiveConversionResult) {
+  config::Config config;
+  config.set_use_live_conversion(true);
+  Segments segments = TeMoIi();
+  rewriter_.Rewrite(
+      Request(ConversionRequest::CONVERSION, "notepad.exe", "", "", config),
+      &segments);
+  // The first candidate (what live conversion shows) is unchanged; the
+  // hiragana is the second.
+  EXPECT_EQ(segments.conversion_segment(1).candidate(0).value, "良い");
+  EXPECT_EQ(segments.conversion_segment(1).candidate(1).value, "いい");
+}
+
+TEST_F(RunWithYouRewriterTest, KanaHelpersOffBySetting) {
+  config::Config config;
+  config.set_run_with_you_kana_helpers(false);
+  Segments segments = TeMoIi();
+  rewriter_.Rewrite(
+      Request(ConversionRequest::CONVERSION, "notepad.exe", "", "", config),
+      &segments);
+  EXPECT_EQ(segments.conversion_segment(1).candidate(0).value, "良い");
+}
+
+TEST_F(RunWithYouRewriterTest, KanaHelpersYieldToWhatTheUserChoseTwice) {
+  config::Config config;
+  // The user wants 良い after ても here: chosen twice in this application.
+  for (int i = 0; i < 2; ++i) {
+    Segments committed = TeMoIi();
+    rewriter_.Rewrite(
+        Request(ConversionRequest::CONVERSION, "notepad.exe", "", "", config),
+        &committed);
+    Segment* second = committed.mutable_conversion_segment(1);
+    for (size_t k = 0; k < second->candidates_size(); ++k) {
+      if (second->candidate(k).value == "良い") {
+        second->move_candidate(static_cast<int>(k), 0);
+        break;
+      }
+    }
+    rewriter_.Finish(
+        Request(ConversionRequest::CONVERSION, "notepad.exe", "", "", config),
+        committed);
+  }
+  Segments again = TeMoIi();
+  rewriter_.Rewrite(
+      Request(ConversionRequest::CONVERSION, "notepad.exe", "", "", config),
+      &again);
+  EXPECT_EQ(again.conversion_segment(1).candidate(0).value, "良い");
 }
 
 }  // namespace

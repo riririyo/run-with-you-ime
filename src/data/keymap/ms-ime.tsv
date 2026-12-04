@@ -165,3 +165,5 @@ LiveConversion	Backspace	Backspace
 ZeroQuerySuggestion	Ctrl 1	CommitFirstSuggestion
 ZeroQuerySuggestion	Ctrl 2	CommitSuggestion2
 ZeroQuerySuggestion	Ctrl 3	CommitSuggestion3
+# Ctrl+Delete: never show the first candidate of the list again.
+ZeroQuerySuggestion	Ctrl Delete	SuppressFirstSuggestion

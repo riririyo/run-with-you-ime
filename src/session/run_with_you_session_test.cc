@@ -46,6 +46,7 @@
 #include "engine/engine.h"
 #include "engine/mock_data_engine_factory.h"
 #include "prediction/continuation_decoder.h"
+#include "prediction/continuation_user.h"
 #include "prediction/personal_memory.h"
 #include "prediction/topic_memory.h"
 #include "protocol/candidate_window.pb.h"
@@ -60,6 +61,7 @@ namespace mozc {
 namespace {
 
 using ::mozc::prediction::ContinuationDecoder;
+using ::mozc::prediction::ContinuationUser;
 using ::mozc::prediction::TopicMemory;
 
 bool HasCandidate(const commands::Output& output, const std::string& value) {
@@ -167,6 +169,29 @@ TEST_F(RunWithYouSessionTest, CandidatesAfterDirectLiveConversionCommit) {
   ASSERT_TRUE(command.output().has_candidate_window()) << Dump(command.output());
   EXPECT_EQ(command.output().candidate_window().category(),
             commands::SUGGESTION);
+}
+
+// Stage 4: Ctrl+Delete (SuppressFirstSuggestion) removes the first candidate
+// of the list for good and the list is refreshed without it.
+TEST_F(RunWithYouSessionTest, SuppressFirstSuggestionRemovesItForGood) {
+  ContinuationUser::SetSuppressData("");
+  commands::Command command;
+  Type("sakka-", &command);
+  command.Clear();
+  ASSERT_TRUE(session_->ConvertToFullKatakana(&command));
+  command.Clear();
+  ASSERT_TRUE(session_->Commit(&command));
+  ASSERT_TRUE(command.output().has_candidate_window()) << Dump(command.output());
+  const std::string first =
+      command.output().candidate_window().candidate(0).value();
+  command.Clear();
+  ASSERT_TRUE(session_->SuppressFirstSuggestion(&command));
+  EXPECT_TRUE(ContinuationUser::IsSuppressed(first));
+  EXPECT_FALSE(HasCandidate(command.output(), first)) << Dump(command.output());
+  // With nothing shown the key does nothing.
+  command.Clear();
+  session_->SuppressFirstSuggestion(&command);
+  ContinuationUser::SetSuppressData("");
 }
 
 // With the feature off nothing is offered after a commit.

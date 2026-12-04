@@ -470,6 +470,74 @@ from the composition target / selection.
   could otherwise appear in the candidate window on a shared screen); it is
   still listed when the user types "こぴー".
 
+### Stage 4: rewrite menu, quick word register, removing a continuation, kana helpers
+Each has its own setting where it changes typing (the "sakiyomi" tab). None of
+them runs a model; the live conversion and the Zenz correction are untouched.
+
+**1. Rewrite menu (`run_with_you_rewrite_menu`).** Select a sentence and press
+the conversion key (Mozc's reconversion): the candidate window gets rewrite
+candidates *in addition to* the usual ones. Rules: `rewriter/sentence_rewrite.{h,cc}`
+(std only, unit tested in `sentence_rewrite_test.cc`), glue:
+`AddRewriteMenu` in `rewriter/run_with_you_rewriter.cc` (it reads the selected
+text from `Composer::source_text`, which `Session::ConvertReverse` sets).
+- Styles: ていねいに (plain -> です・ます), くだけて (です・ます -> plain),
+  短く (fillers, 冗長表現 such as ～することができます -> ～できます and
+  `お忙しいところ恐れ入りますが` -> `恐れ入りますが`; never longer than the input),
+  上司へ (polite + 謙譲 table: 拝見・伺う・申す・いたす・存じる・おります;
+  when the sentence has an honorific subject such as 部長が / 先生は / お客様が
+  the 尊敬 table is used instead: ご覧になる・おっしゃる・いらっしゃる・
+  召し上がる・ご＋漢語＋になる; requests become ご確認ください /
+  ～ていただけますでしょうか), 同僚へ (polite, keigo toned down), 後輩へ
+  (plain with a soft ね / よ).
+- The first candidate is the guessed addressee: words in the sentence (部長 ...
+  -> 上司へ, さん -> 同僚へ, くん・ちゃん -> 後輩へ), the application's tone
+  (polite -> ていねいに or 上司へ, casual -> くだけて, instruction -> 短く),
+  business / casual words in the text or in the RAM topic memory, and whether
+  the text is already polite. The description says why (`書き換え：上司へ
+  （おすすめ・文中の「部長」）`).
+- A sentence the rules do not understand is left as typed; a style that gives
+  the same text is not offered. Only the last clause of a sentence is
+  converted to the other register (the verbs of earlier clauses are not).
+  Verb classification is a small rule set (godan / ichidan by the kana before
+  る, explicit lists for ambiguous kanji verbs and past forms); unknown verbs
+  are skipped, not guessed.
+- One segment (a short selection): the rewrites are put before the usual
+  candidates. Several segments (a sentence): the segments are merged into one
+  so that a whole-sentence rewrite can be committed; the list is rewrites,
+  the original text (`元の文`), and the converter's own result. **Limit:** for
+  a sentence the per-segment candidates of the converter are not shown while
+  a rewrite applies (Esc returns the original text). Turn the menu off in the
+  settings if you reconvert whole sentences to fix one word. When no rule
+  applies nothing is touched. Rewrite candidates are `NO_LEARNING`.
+- AI hook: `rewrite::SetExternalProvider(std::shared_ptr<ExternalProvider>)`.
+  The provider's suggestions are put before the rule-based ones; nothing is
+  installed by default (stage 5 describes the plan).
+
+**2. Quick word register.** Language bar menu "単語登録" now starts
+`mozc_tool --mode=word_register_dialog --quick=true` (`RUN_WITH_YOU_QUICK_WORD`):
+the existing word register dialog with only the reading and the word, the
+button "登録", part of speech noun, first user dictionary. The detailed tool
+is still the menu item "辞書ツール"; the keymap command `LaunchWordRegisterDialog`
+(if bound) still opens the normal dialog.
+
+**3. Remove a continuation from the keyboard.** While the "next word" list is
+shown, **Ctrl+Delete** adds the *first* candidate to `continuation_suppress.tsv`
+and the list is shown again without it (press again for the next one). New
+command `SuppressFirstSuggestion` (`ZeroQuerySuggestion` rows in `ms-ime.tsv`,
+`atok.tsv`, `kotoeri.tsv`; `Session::SuppressFirstSuggestion`). Only words
+that were really offered lately are added. Test:
+`RunWithYouSessionTest.SuppressFirstSuggestionRemovesItForGood`.
+
+**4. Hiragana for auxiliary words (`run_with_you_kana_helpers`).** `いい` after
+て / ても / で (ていい, てもいい), `ください` after て, and the formal nouns
+こと / とき / ところ after a verb or adjective (する, した, ない, ...) get their
+hiragana (the reading) as the **first conversion candidate** (rule:
+`rewriter/kana_helpers.{h,cc}`; after a noun + の, 彼のこと, the kanji stays).
+With live conversion on, the live result is the first candidate of the same
+list, so the hiragana goes **second** there and the live output does not
+change. The rule runs before the per-application learning, so a candidate the
+user picks twice in an application wins from then on.
+
 ## How to try it (Windows 10 1809 or later, x64)
 1. Download the `Mozc64_x64.msi` artifact of the latest "CI for Windows" run and
    install it (it replaces Mozkey: the product identifiers are unchanged on
@@ -495,14 +563,24 @@ from the composition target / selection.
    browser) no continuation candidates appear.
 9. Switch off: in the sakiyomi settings (Dictionary tab) untick "確定した
    あとに、続きの言葉を先に出す" and apply: after a commit nothing is offered.
-10. Remove one candidate: since stage 1 the list after a commit has no
-    focused candidate (Down / Tab are not bound there), so Ctrl+Delete cannot
-    reach it from the keyboard any more. Put the word into
-    `continuation_suppress.tsv` (one word per line) instead. A keyboard way
-    is left for stage 4.
+10. Remove one candidate: while the list after a commit is shown press
+    Ctrl+Delete: the first candidate is never offered again (stage 4). The
+    words are in `continuation_suppress.tsv` (one word per line; delete a line
+    to get it back).
 11. One application off: `off<TAB>notepad.exe` in `app_tone_user.tsv`, wait a
     minute: Notepad shows no continuation candidates, other applications do.
 12. Show what was learned: `python3 -I tools/run_with_you/show_learned.py`.
+13. Rewrite menu: in Notepad type and commit "部長が資料を見ました。", select it
+    and press the conversion key (Space on a selection, or the key bound to
+    Reconvert): the first candidate is "部長が資料をご覧になりました。"
+    (上司へ, おすすめ). Try "明日は行くよ。" (ていねいに: 行きますよ) and
+    "ちょっと確認したいことがあります。" (短く).
+14. Quick word register: language bar (bottom right) -> 単語登録: two boxes
+    (word, reading) and 登録.
+15. Hiragana helpers: type "たべてもいい" and convert: "食べてもいい" with the
+    hiragana "いい" (with live conversion off it is first; with live
+    conversion on it is the second candidate). "かくにんしてください" ->
+    "確認してください".
 
 ## Known problems
 - **Third round (settings, removal, learning) is not verified on a real
