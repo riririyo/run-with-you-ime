@@ -58,8 +58,11 @@ jobs:
         working-directory: ./src
         run: bazelisk build -c opt //evaluation/sakiyomi:sakiyomi_eval
 
-      # Optional: the small AI model (release asset small-lm-v1, uploaded by
-      # hand) and a prebuilt llama.cpp server. Any failure here only means the
+      # Optional: the small AI model and a prebuilt llama.cpp server. The model
+      # is the release asset small-lm-v1 (uploaded by hand by the owner). Until
+      # that exists, it is built here from the Apache-2.0 original with the
+      # recipe tools/run_with_you/make_small_lm_gguf.py (same conversion; the
+      # report line says which one was used). Any failure here only means the
       # all_ai configuration is skipped (the report says so).
       - name: Small model server (optional)
         continue-on-error: true
@@ -69,17 +72,35 @@ jobs:
           set +e
           MODEL_URL=https://github.com/riririyo/run-with-you-ime/releases/download/small-lm-v1/llm-jp-3-150m-Q4_K_M.gguf
           MODEL_SHA=64a2504b178000bdaa39217c35c583c5fd225387da2780dc6532771771119706
+          ROOT=$PWD
           mkdir -p ../smalllm && cd ../smalllm
-          curl -fsSL -o model.gguf "$MODEL_URL" || { echo "small model asset not available (skipped)"; exit 0; }
-          echo "$MODEL_SHA  model.gguf" | sha256sum -c - || { echo "checksum mismatch (skipped)"; exit 0; }
-          ASSET=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/ggml-org/llama.cpp/releases/latest \
-            | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(next((a['browser_download_url'] for a in d['assets'] if 'bin-ubuntu-x64' in a['name'] and 'vulkan' not in a['name'] and 'rocm' not in a['name'] and 'openvino' not in a['name']), ''))")
+          # llama.cpp: prebuilt binaries and the matching source (converter).
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/ggml-org/llama.cpp/releases/latest -o release.json || { echo "no llama.cpp release info (skipped)"; exit 0; }
+          ASSET=$(python3 -I -c "import json; d=json.load(open('release.json')); print(next((a['browser_download_url'] for a in d['assets'] if 'bin-ubuntu-x64' in a['name'] and not any(x in a['name'] for x in ('vulkan','rocm','openvino','sycl','cuda'))), ''))")
+          SRC=$(python3 -I -c "import json; print(json.load(open('release.json'))['tarball_url'])")
           [ -n "$ASSET" ] || { echo "no llama.cpp binary found (skipped)"; exit 0; }
           curl -fsSL -o llama.pkg "$ASSET" || exit 0
           mkdir -p llama && (tar -xzf llama.pkg -C llama 2>/dev/null || unzip -q llama.pkg -d llama)
           SERVER=$(find llama -name llama-server -type f | head -1)
+          QUANT=$(find llama -name llama-quantize -type f | head -1)
           [ -n "$SERVER" ] || { echo "llama-server not in the package (skipped)"; exit 0; }
-          chmod +x "$SERVER"
+          chmod +x "$SERVER" "$QUANT"
+          if curl -fsSL -o model.gguf "$MODEL_URL" && echo "$MODEL_SHA  model.gguf" | sha256sum -c -; then
+            echo "SAKIYOMI_SMALL_LM_SOURCE=release asset small-lm-v1" >> $GITHUB_ENV
+          else
+            rm -f model.gguf
+            echo "release asset not available: building the model from the original"
+            mkdir -p src && curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -L "$SRC" | tar -xz -C src --strip-components=1 || { echo "no llama.cpp source (skipped)"; exit 0; }
+            python3 -m venv venv && . venv/bin/activate
+            pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu || { echo "torch install failed (skipped)"; exit 0; }
+            pip install --quiet huggingface_hub sentencepiece protobuf numpy transformers safetensors gguf || { echo "pip failed (skipped)"; exit 0; }
+            pip install --quiet -r src/requirements/requirements-convert_hf_to_gguf.txt 2>/dev/null
+            mkdir -p work
+            LD_LIBRARY_PATH="$(dirname "$QUANT")" python "$ROOT/tools/run_with_you/make_small_lm_gguf.py" work "$PWD/src" "$QUANT" || { echo "model build failed (skipped)"; exit 0; }
+            mv work/llm-jp-3-150m-Q4_K_M.gguf model.gguf || exit 0
+            deactivate
+            echo "SAKIYOMI_SMALL_LM_SOURCE=built in CI from llm-jp/llm-jp-3-150m (asset small-lm-v1 not published yet)" >> $GITHUB_ENV
+          fi
           (cd "$(dirname "$SERVER")" && LD_LIBRARY_PATH=. nohup ./llama-server -m "$OLDPWD/model.gguf" -t 4 -c 512 --host 127.0.0.1 --port 18099 --parallel 1 > "$OLDPWD/server.log" 2>&1 &)
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:18099/health 2>/dev/null | grep -q ok; then
@@ -96,6 +117,7 @@ jobs:
         run: |
           evaluation/sakiyomi/run_eval.sh ../sakiyomi_eval_report.md
           echo "Dictionary: ${SAKIYOMI_DICT}" >> ../sakiyomi_eval_report.md
+          [ -n "${SAKIYOMI_SMALL_LM_SOURCE:-}" ] && echo "Small model: ${SAKIYOMI_SMALL_LM_SOURCE}" >> ../sakiyomi_eval_report.md
           cat ../sakiyomi_eval_report.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the report
