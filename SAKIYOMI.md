@@ -856,20 +856,52 @@ homophones.
 - Not verified on a real PC: that Windows delivers the wheel to the renderer
   window (it should with "scroll inactive windows when hovering", the default).
 
-### D. Small AI tier (not built; measured only)
-Question: would a small local LM help next-word prediction? Test (local, Python,
-not shipped): llm-jp/llm-jp-3-150m (Apache-2.0), unmodified, 3-beam, 8 tokens
-after each committed unit of the 300-sentence eval set, hit = the continuation
-starts with the next unit: **top-1 12.3 %, top-3 12.7 %** (1105 units; fp32
-transformers on 2 CPUs: median 310 ms per prediction, so the quantized
-llama.cpp version would need measuring). The table decoder has 7.0 / 7.4 % on
-the harness's stricter "exactly the word" rule, so the numbers are not
-comparable, but a raw 150M model is not hopeless. What is missing: GGUF
-conversion + Q4 quantization (llama.cpp build), an async completion client next
-to the Zenz client (never blocking keys, strict timeout, auto-off after a slow
-first run), merge with the table candidates under the chain rules, the
-settings / tray switch, the download button (GitHub Release asset + SHA-256),
-and a harness config that can run it (a llama-server in CI).
+### D. Small AI tier (not built; measured, integration not started)
+Recipe: `tools/run_with_you/make_small_lm_gguf.py` (llm-jp/llm-jp-3-150m,
+Apache-2.0, unmodified; llama.cpp cannot read its Unigram `tokenizer.json`, so
+a sentencepiece `tokenizer.model` is written from the same pieces first).
+Result: Q4_K_M **103 MB** (Q5_K_M 115 MB; the 99k-piece vocabulary is half of
+it). Measured on the 2-CPU dev machine with llama.cpp's own tools:
+
+| | |
+|---|---|
+| prompt, 48 tokens (llama-bench, Q4_K_M, 2 threads) | 1750 tokens/s = 27 ms |
+| generation (Q4_K_M) | 257 tokens/s = 4 ms per token |
+| one /completion, 11 prompt tokens + 8 tokens | 60 ms |
+| 3 candidates (top-3 first tokens, then 6 tokens each) incl. HTTP | median 96 ms, p95 126 ms |
+| quality, 300-sentence eval set, 1105 units, "continuation starts with the next unit" | top-1 12.8 %, top-3 19.7 % (fp32: 12.3 / 12.7 with beam search) |
+
+For comparison the table decoder has 7.0 / 7.4 % on the stricter harness rule
+(exact word), so the numbers are not the same measure, but the model is clearly
+useful and fast enough (well under 150 ms for one request).
+
+**Integration: not started, and why.** The pieces exist (`zenz_scorer` runs a
+llama-server and takes "prompt in, greedy text out" over a local pipe, with its
+own timeouts; its pipe name, model path and single-instance mutex are options),
+but every route to the user needs Windows-only code that CI can only compile
+(about 60-90 minutes per round) and that touches the typing path's async
+machinery:
+1. a second scorer instance (own pipe + mutex + model path) started only when
+   the setting is on, and a client class like `ZenzNamedPipeClient` for it;
+2. a way to deliver an answer that arrives *after* the list was drawn. Zenz
+   live correction has a timer callback for this, but only inside the live
+   conversion state; the zero-query list after a commit has none, so a push
+   path (or a "prefetch while typing, use at the next key" design: ask for the
+   continuation of the current text when typing pauses, merge into the
+   candidates / gray text at the next key) has to be added to `Session` and the
+   TIP;
+3. the merge (cut the continuation at a boundary, apply the chain / repeat
+   rules, keep the table candidates first unless the model is confident);
+4. the opt-in UI: settings + tray switch, download button (GitHub Release asset
+   `llm-jp-3-150m-Q4_K_M.gguf` with SHA-256 check, same URL-trust rules as the
+   update check), self-test of the first 20 requests with auto-off above 150 ms;
+5. a harness config: a llama-server step in the eval job (the model can be
+   fetched in CI, it is 103 MB) so that after-commit / kana-N hit rates and KSR
+   can be measured with and without the model.
+Item 2 is the real design decision (it decides whether the after-commit list
+or only the typing-time candidates improve; the browser prototype saw most of
+the gain at the 1st-3rd typed kana, which the prefetch design serves), so it
+should be settled by the owner before code is written.
 
 ## Data licenses
 `src/data/continuation/*.inc`: derived from Japanese Wikipedia (CC BY-SA 4.0)
