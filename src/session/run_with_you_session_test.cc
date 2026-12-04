@@ -48,7 +48,9 @@
 #include "config/config_handler.h"
 #include "engine/engine.h"
 #include "engine/mock_data_engine_factory.h"
+#include "prediction/continuation_data.h"
 #include "prediction/continuation_decoder.h"
+#include "prediction/continuation_test_rows.h"
 #include "prediction/continuation_user.h"
 #include "prediction/personal_memory.h"
 #include "prediction/topic_memory.h"
@@ -96,6 +98,7 @@ std::string Dump(const commands::Output& output) {
 class RunWithYouSessionTest : public testing::TestWithTempUserProfile {
  protected:
   void SetUp() override {
+    prediction::SetBuiltInRowsForTest(prediction::kContinuationTestRows);
     TopicMemory::Global().Clear();
     ContinuationDecoder::ClearChain();
     std::unique_ptr<Engine> engine = MockDataEngineFactory::Create().value();
@@ -119,7 +122,10 @@ class RunWithYouSessionTest : public testing::TestWithTempUserProfile {
 #endif  // _WIN32
   }
 
-  void TearDown() override { TopicMemory::Global().Clear(); }
+  void TearDown() override {
+    prediction::SetBuiltInRowsForTest("");
+    TopicMemory::Global().Clear();
+  }
 
   void Type(const std::string& chars, commands::Command* command) {
     for (const char c : chars) {

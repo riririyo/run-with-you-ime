@@ -71,8 +71,11 @@ def runs(text):
   return out
 
 
+BLOCK = re.compile(r'死|殺|馬鹿|ばか|バカ|糞|クソ|裸|乳|淫|犯罪者|戦争|爆|銃|麻薬|自殺|障害者')
+
+
 def ok_word(w):
-  if not w or BAD.search(w) or len(w) > 16:
+  if not w or BAD.search(w) or len(w) > 16 or BLOCK.search(w):
     return False
   if len(w) == 1:
     return False

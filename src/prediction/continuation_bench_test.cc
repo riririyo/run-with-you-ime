@@ -49,6 +49,7 @@
 #include "composer/composer.h"
 #include "prediction/app_tone.h"
 #include "prediction/continuation_data.h"
+#include "prediction/continuation_test_rows.h"
 #include "prediction/continuation_decoder.h"
 #include "prediction/continuation_user.h"
 #include "prediction/result.h"
@@ -124,12 +125,14 @@ class ContinuationBenchTest
     : public ::mozc::testing::TestWithTempUserProfile {
  protected:
   void SetUp() override {
+    SetBuiltInRowsForTest(kContinuationTestRows);
     ContinuationUser::ClearAll();
     // The speed of the computation, not of the disk, is measured.
     ContinuationUser::SetPersistenceEnabled(false);
     TopicMemory::Global().Clear();
   }
   void TearDown() override {
+    SetBuiltInRowsForTest("");
     ContinuationUser::ClearAll();
     ContinuationUser::SetPersistenceEnabled(true);
     ClearPersonalData();

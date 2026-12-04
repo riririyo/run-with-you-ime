@@ -66,6 +66,11 @@ size_t PersonalSize();
 bool IsPersonalWord(absl::string_view word);
 
 // Number of entries; for tests.
+// Tests only: rows (tab separated "assoc|flow<TAB>key<TAB>word<TAB>score" lines)
+// that replace the built-in row of the same key, so that tests do not depend
+// on the generated tables. Empty string clears them.
+size_t SetBuiltInRowsForTest(absl::string_view tsv);
+
 size_t AssocSize();
 size_t FlowSize();
 

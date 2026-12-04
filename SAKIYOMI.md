@@ -934,6 +934,10 @@ suggestion are not counted), so it is not comparable between rows where many uni
 were taken.
 
 ## Data licenses
-`src/data/continuation/*.inc`: derived from Japanese Wikipedia (CC BY-SA 4.0)
-and databricks-dolly-15k-ja (CC BY-SA 3.0); association order refined with
-rinna/japanese-gpt2-xsmall (MIT). Shared under CC BY-SA 4.0.
+`src/data/continuation/*.inc`: built from text written for this project (BSD-3-Clause)
+and the Japanese sentences of Tatoeba (CC BY 2.0 FR, attribution in
+THIRD_PARTY_NOTICES.md). The earlier Wikipedia / databricks-dolly-15k-ja (CC BY-SA)
+derived tables were replaced in the quality round; nothing CC BY-SA is shipped in
+these tables any more. (The association order had been refined with
+rinna/japanese-gpt2-xsmall, MIT; that step is gone too.)
+Evaluation: AJIMEE-Bench is CC BY-SA 3.0 and used in CI for measurement only.
