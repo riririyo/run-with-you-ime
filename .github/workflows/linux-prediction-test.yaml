@@ -48,6 +48,7 @@ jobs:
             //rewriter:run_with_you_rewriter_test \
             //rewriter:sentence_rewrite_test \
             //rewriter:kana_helpers_test \
+            //base:sakiyomi_update_test \
             //prediction:zero_query_decoder_test \
             //prediction:dictionary_predictor_test \
             //prediction:predictor_test \

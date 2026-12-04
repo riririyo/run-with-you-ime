@@ -56,6 +56,13 @@ mozc_cc_library(
     ),
 )
 
+mozc_cc_library(
+    name = "sakiyomi_update_win",
+    srcs = ["sakiyomi_update_win.cc"],
+    hdrs = ["sakiyomi_update_win.h"],
+    deps = ["//base:sakiyomi_update"],
+)
+
 mozc_cc_qt_library(
     name = "mozc_tool_lib",
     srcs = [
@@ -65,6 +72,7 @@ mozc_cc_qt_library(
         "mozc_tool_libmain.h",
     ],
     deps = [
+        ":sakiyomi_update_win",
         "//base:const",
         "//base:init_mozc",
         "//base:process",

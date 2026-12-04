@@ -50,6 +50,8 @@ jobs:
     # https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md
     runs-on: windows-2025
     timeout-minutes: 120
+    outputs:
+      build_id: ${{ steps.build_id.outputs.id }}
 
     steps:
       - name: Checkout
@@ -63,6 +65,23 @@ jobs:
         with:
           name: daily-dictionary
           path: .
+
+      # sakiyomi: embed the build id ("20261204-1530-abc1234": UTC date, UTC
+      # time, short commit). The same id is the release tag ("build-<id>") and
+      # is compared by "更新を確認" (base/sakiyomi_update.cc).
+      - name: Embed build id
+        id: build_id
+        shell: pwsh
+        run: |
+          $now = (Get-Date).ToUniversalTime()
+          $short = "${{ github.sha }}".Substring(0, 7)
+          $id = "{0}-{1}" -f $now.ToString("yyyyMMdd-HHmm"), $short
+          [System.IO.File]::WriteAllText(
+            "$env:GITHUB_WORKSPACE\src\base\sakiyomi_build_id.inc",
+            "`"$id`"`n",
+            (New-Object System.Text.UTF8Encoding($false)))
+          Get-Content "$env:GITHUB_WORKSPACE\src\base\sakiyomi_build_id.inc"
+          "id=$id" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Try to restore update_deps cache
         uses: actions/cache@v5
@@ -163,3 +182,53 @@ jobs:
           name: Mozc64_x64.msi
           path: src/bazel-bin/win32/installer/Mozc64.msi
           if-no-files-found: warn
+
+  # sakiyomi: put the msi on GitHub Releases so that the latest version can be
+  # downloaded without logging in (https://github.com/riririyo/run-with-you-ime/releases/latest,
+  # or .../releases/latest/download/sakiyomi.msi) and found by "更新を確認".
+  release:
+    needs: build_x64
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      BUILD_ID: ${{ needs.build_x64.outputs.build_id }}
+      COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+
+    steps:
+      - name: download Mozc64_x64.msi
+        uses: actions/download-artifact@v6
+        with:
+          name: Mozc64_x64.msi
+          path: msi
+
+      - name: Publish release
+        run: |
+          set -euo pipefail
+          test -n "$BUILD_ID"
+          cp msi/Mozc64.msi sakiyomi.msi
+          ls -l sakiyomi.msi
+          sha256sum sakiyomi.msi
+          tag="build-${BUILD_ID}"
+          notes="$(printf '%s\n' "$COMMIT_MESSAGE" | head -n 8)"
+          gh release create "$tag" sakiyomi.msi \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "sakiyomi ${BUILD_ID}" \
+            --notes "$notes" \
+            --latest
+
+      # Keep the newest 10 builds; older ones (and their tags) are removed.
+      - name: Remove old releases
+        run: |
+          set -euo pipefail
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 200 \
+            --json tagName,publishedAt \
+            --jq '[.[] | select(.tagName | startswith("build-"))] | sort_by(.publishedAt) | reverse | .[10:] | .[].tagName' |
+          while read -r old; do
+            [ -n "$old" ] || continue
+            gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          done

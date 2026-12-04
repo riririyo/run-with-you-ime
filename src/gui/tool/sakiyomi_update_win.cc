@@ -1,0 +1,294 @@
+// Copyright 2026 Run with you contributors (BSD-3-Clause, same terms as Mozc).
+// All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are
+// met:
+//
+//     * Redistributions of source code must retain the above copyright
+// notice, this list of conditions and the following disclaimer.
+//     * Redistributions in binary form must reproduce the above
+// copyright notice, this list of conditions and the following disclaimer
+// in the documentation and/or other materials provided with the
+// distribution.
+//     * Neither the name of Google Inc. nor the names of its
+// contributors may be used to endorse or promote products derived from
+// this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+// OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+// LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+#include "gui/tool/sakiyomi_update_win.h"
+
+#include <cstddef>
+#include <string>
+
+#include "base/sakiyomi_update.h"
+
+#ifdef _WIN32
+
+#include <windows.h>
+#include <winhttp.h>
+#include <wincrypt.h>
+#include <shellapi.h>
+
+#include <cstdint>
+#include <functional>
+
+#pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "user32.lib")
+
+namespace mozc::gui {
+namespace {
+
+namespace upd = ::mozc::sakiyomi_update;
+
+constexpr DWORD kTimeoutMs = 10000;
+constexpr size_t kMaxJsonBytes = 1 << 20;            // 1 MiB
+constexpr uint64_t kMaxMsiBytes = 400ull << 20;      // 400 MiB
+
+std::wstring Widen(const std::string& s) {
+  if (s.empty()) return L"";
+  const int n = ::MultiByteToWideChar(CP_UTF8, 0, s.data(),
+                                      static_cast<int>(s.size()), nullptr, 0);
+  std::wstring out(static_cast<size_t>(n), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()),
+                        out.data(), n);
+  return out;
+}
+
+void Say(const wchar_t* text, UINT icon = MB_ICONINFORMATION) {
+  ::MessageBoxW(nullptr, text, L"sakiyomi",
+                MB_OK | icon | MB_SETFOREGROUND | MB_TOPMOST);
+}
+
+// GET `url` (https only). The body goes to `sink`, which returns false to
+// stop (too big). Returns true only for HTTP 200 and a complete body.
+bool HttpGet(const std::string& url, const std::wstring& extra_headers,
+             const std::function<bool(const char*, DWORD)>& sink) {
+  const std::wstring wurl = Widen(url);
+  URL_COMPONENTSW parts = {};
+  parts.dwStructSize = sizeof(parts);
+  wchar_t host[256] = {};
+  wchar_t path[2048] = {};
+  parts.lpszHostName = host;
+  parts.dwHostNameLength = 255;
+  parts.lpszUrlPath = path;
+  parts.dwUrlPathLength = 2047;
+  if (!::WinHttpCrackUrl(wurl.c_str(), 0, 0, &parts)) return false;
+  if (parts.nScheme != INTERNET_SCHEME_HTTPS) return false;
+
+  // Follows the system proxy settings (automatic detection on 8.1+).
+  HINTERNET session = ::WinHttpOpen(
+      L"sakiyomi-update-check", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (session == nullptr) {
+    session = ::WinHttpOpen(L"sakiyomi-update-check",
+                            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  }
+  if (session == nullptr) return false;
+  ::WinHttpSetTimeouts(session, kTimeoutMs, kTimeoutMs, kTimeoutMs, kTimeoutMs);
+  bool ok = false;
+  HINTERNET connect = ::WinHttpConnect(session, host, parts.nPort, 0);
+  HINTERNET request = nullptr;
+  if (connect != nullptr) {
+    request = ::WinHttpOpenRequest(connect, L"GET", path, nullptr,
+                                   WINHTTP_NO_REFERER,
+                                   WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                   WINHTTP_FLAG_SECURE);
+  }
+  if (request != nullptr) {
+    const wchar_t* headers =
+        extra_headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS
+                              : extra_headers.c_str();
+    const DWORD header_len =
+        extra_headers.empty() ? 0 : static_cast<DWORD>(extra_headers.size());
+    if (::WinHttpSendRequest(request, headers, header_len,
+                             WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+        ::WinHttpReceiveResponse(request, nullptr)) {
+      DWORD status = 0;
+      DWORD size = sizeof(status);
+      if (::WinHttpQueryHeaders(
+              request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+              WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
+              WINHTTP_NO_HEADER_INDEX) &&
+          status == 200) {
+        ok = true;
+        char buffer[16384];
+        while (true) {
+          DWORD got = 0;
+          if (!::WinHttpReadData(request, buffer, sizeof(buffer), &got)) {
+            ok = false;
+            break;
+          }
+          if (got == 0) break;
+          if (!sink(buffer, got)) {
+            ok = false;
+            break;
+          }
+        }
+      }
+    }
+  }
+  if (request != nullptr) ::WinHttpCloseHandle(request);
+  if (connect != nullptr) ::WinHttpCloseHandle(connect);
+  ::WinHttpCloseHandle(session);
+  return ok;
+}
+
+bool Sha256OfFile(const std::wstring& file, std::string* hex) {
+  HANDLE h = ::CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  HCRYPTPROV prov = 0;
+  HCRYPTHASH hash = 0;
+  bool ok = false;
+  if (::CryptAcquireContextW(&prov, nullptr, nullptr, PROV_RSA_AES,
+                             CRYPT_VERIFYCONTEXT) &&
+      ::CryptCreateHash(prov, CALG_SHA_256, 0, 0, &hash)) {
+    char buffer[65536];
+    ok = true;
+    while (true) {
+      DWORD got = 0;
+      if (!::ReadFile(h, buffer, sizeof(buffer), &got, nullptr)) {
+        ok = false;
+        break;
+      }
+      if (got == 0) break;
+      if (!::CryptHashData(hash, reinterpret_cast<BYTE*>(buffer), got, 0)) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) {
+      BYTE digest[32];
+      DWORD len = sizeof(digest);
+      if (::CryptGetHashParam(hash, HP_HASHVAL, digest, &len, 0) && len == 32) {
+        static const char kHex[] = "0123456789abcdef";
+        hex->clear();
+        for (BYTE b : digest) {
+          hex->push_back(kHex[b >> 4]);
+          hex->push_back(kHex[b & 15]);
+        }
+      } else {
+        ok = false;
+      }
+    }
+  }
+  if (hash != 0) ::CryptDestroyHash(hash);
+  if (prov != 0) ::CryptReleaseContext(prov, 0);
+  ::CloseHandle(h);
+  return ok;
+}
+
+}  // namespace
+
+int RunUpdateCheck() {
+  // 1. Ask for the latest release. Only this question is sent.
+  std::string json;
+  const bool got = HttpGet(
+      upd::kLatestReleaseApiUrl, L"Accept: application/vnd.github+json\r\n",
+      [&json](const char* data, DWORD size) {
+        if (json.size() + size > kMaxJsonBytes) return false;
+        json.append(data, size);
+        return true;
+      });
+  upd::ReleaseInfo info;
+  if (!got || !upd::ParseLatestRelease(json, &info)) {
+    Say(L"確認できませんでした。\n\nネットワークにつながっているか確認して、"
+        L"もう一度試してください。",
+        MB_ICONWARNING);
+    return 0;
+  }
+
+  // 2. Is it newer?
+  if (!upd::IsNewer(upd::CurrentBuildId(), info.tag)) {
+    Say(L"いま入っている版が最新です。");
+    return 0;
+  }
+  if (!upd::IsTrustedDownloadUrl(info.msi_url)) {
+    Say(L"確認できませんでした。（ダウンロード先が正しくありません）",
+        MB_ICONWARNING);
+    return 0;
+  }
+
+  // 3. Ask. Nothing is downloaded before "yes".
+  const int answer = ::MessageBoxW(
+      nullptr, L"新しい版があります。ダウンロードして入れますか？", L"sakiyomi",
+      MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST);
+  if (answer != IDYES) return 0;
+
+  // 4. Download to a temporary folder.
+  wchar_t temp[MAX_PATH + 2] = {};
+  const DWORD temp_len = ::GetTempPathW(MAX_PATH, temp);
+  if (temp_len == 0 || temp_len > MAX_PATH) {
+    Say(L"ダウンロードできませんでした。", MB_ICONWARNING);
+    return 0;
+  }
+  const std::wstring dir = std::wstring(temp) + L"sakiyomi-update\\";
+  ::CreateDirectoryW(dir.c_str(), nullptr);
+  const std::wstring file = dir + L"sakiyomi.msi";
+  HANDLE out = ::CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr,
+                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (out == INVALID_HANDLE_VALUE) {
+    Say(L"ダウンロードできませんでした。", MB_ICONWARNING);
+    return 0;
+  }
+  uint64_t total = 0;
+  const bool downloaded = HttpGet(
+      info.msi_url, L"", [&](const char* data, DWORD size) {
+        total += size;
+        if (total > kMaxMsiBytes) return false;
+        DWORD written = 0;
+        return ::WriteFile(out, data, size, &written, nullptr) != 0 &&
+               written == size;
+      });
+  ::CloseHandle(out);
+  if (!downloaded || total == 0) {
+    ::DeleteFileW(file.c_str());
+    Say(L"ダウンロードできませんでした。", MB_ICONWARNING);
+    return 0;
+  }
+
+  // 5. When GitHub gave a checksum, it must match.
+  if (!info.msi_sha256.empty()) {
+    std::string actual;
+    if (!Sha256OfFile(file, &actual) || actual != info.msi_sha256) {
+      ::DeleteFileW(file.c_str());
+      Say(L"ダウンロードしたファイルを確認できませんでした。入れずに終わります。",
+          MB_ICONWARNING);
+      return 0;
+    }
+  }
+
+  // 6. Run the installer (it asks for permission by itself).
+  const std::wstring args = L"/i \"" + file + L"\"";
+  const HINSTANCE result = ::ShellExecuteW(nullptr, L"open", L"msiexec.exe",
+                                           args.c_str(), nullptr, SW_SHOWNORMAL);
+  if (reinterpret_cast<INT_PTR>(result) <= 32) {
+    Say(L"インストーラーを開始できませんでした。", MB_ICONWARNING);
+  }
+  return 0;
+}
+
+}  // namespace mozc::gui
+
+#else  // _WIN32
+
+namespace mozc::gui {
+int RunUpdateCheck() { return 1; }
+}  // namespace mozc::gui
+
+#endif  // _WIN32

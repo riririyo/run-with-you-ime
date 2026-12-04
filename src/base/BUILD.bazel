@@ -1173,3 +1173,24 @@ mozc_cc_test(
         "@com_google_absl//absl/strings:string_view",
     ],
 )
+
+# sakiyomi stage 6: update check logic (no network, no Windows API).
+mozc_cc_library(
+    name = "sakiyomi_update",
+    srcs = [
+        "sakiyomi_build_id.inc",
+        "sakiyomi_update.cc",
+    ],
+    hdrs = ["sakiyomi_update.h"],
+    visibility = ["//:__subpackages__"],
+)
+
+mozc_cc_test(
+    name = "sakiyomi_update_test",
+    size = "small",
+    srcs = ["sakiyomi_update_test.cc"],
+    deps = [
+        ":sakiyomi_update",
+        "//testing:gunit_main",
+    ],
+)

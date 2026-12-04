@@ -637,6 +637,104 @@ Costs: a second resident model (about 0.5 GB RAM) and a new request type in the
 wire protocol and the installer. The browser prototype measured a gain mainly for
 the 1st to 3rd typed kana (+10 to 13 points), almost none for "no kana typed".
 
+## Stage 5: design notes (not implemented)
+How sakiyomi could grow without giving up the rule that the plain IME is light
+for everybody. Everything beyond tier (a) is optional, off unless the user turns
+it on, and each tier can be removed without touching the lower ones.
+
+### Three tiers
+| Tier | What | Cost | Who gets it |
+|---|---|---|---|
+| (a) Basic | Tables and rules only: Mozc + Zenz as shipped by Mozkey, continuation tables, tone, stage 1-4 rules (this repository today) | a few ms per key, no extra RAM worth naming | everybody, default |
+| (b) Small AI | A small model of **100M-150M parameters, int8, 50-150 MB on disk**, run through the `llama.cpp` that Mozkey already ships (`llama-server`, the Zenz scorer path). Jobs: (1) re-rank / veto the gray inline completion before it is shown, (2) re-rank the "next word" candidates, (3) later: second opinion for the rule-based rewrites. | 100-300 MB RAM while loaded, CPU only; asynchronous like Zenz live correction, 100 ms budget, a miss falls back to tier (a) | optional download from the settings; **stops by itself on a slow PC** |
+| (c) Consult / high-quality rewriting | Two options, user picks one: (1) a **local larger model (1B-3B, int4/int8) when a usable GPU exists** (VRAM check at start; never loaded without a GPU unless the user insists); (2) a **server** (paid, opt-in) | GBs of RAM/VRAM, seconds per answer | explicit opt-in, per use |
+
+Rules for tier (b):
+- Never on the typing path: a request is sent after the typing pauses, the answer is applied only if the text before the cursor still matches (same stale-answer check as Zenz live correction).
+- Self-stop: measure the time of the first requests (median of 20). If the median is above the budget (for example 150 ms for a gray-text decision), or the battery saver / low-power mode is on, or free RAM is below a threshold, switch the tier off and show one notice ("小さなAIを止めました。設定でもう一度オンにできます"). Re-check only when the user asks.
+- One resident model only. The model file lives in the user profile folder and is deleted with one button. Download is explicit, with size and source shown first.
+- Where it plugs in: `rewrite::ExternalProvider` (stage 4) for rewrites, the `PickInlineCompletion` input (stage 3) for gray text, `ContinuationDecoder` scores for next words (the "Idea: a small language model for scoring" section above has the wire-protocol sketch: one request over the local socket, log-probabilities from `/completion`).
+
+Tier (c), server option:
+- Only the text the user selected for the consult (for example the sentence in the rewrite menu) is sent, **after a visible confirmation that shows exactly what will be sent and where**. Ordinary typing, the topic memory, the clipboard history, application names and window titles are never sent.
+- No account data in the IME: a plain HTTPS request with a per-install random key (stored in the profile folder, deletable) or the user's own API key. Billing is on the server side, the IME only shows the remaining quota it is told.
+- Off by default, no background requests, no retries after a failure ("確認できませんでした"), proxy-friendly (system proxy settings), timeouts of a few seconds.
+- The same `ExternalProvider` interface is used, so the menu does not care whether the answer came from rules, a local model or the server. A result from the server is marked in the description ("書き換え：上司へ（サーバー）").
+
+### Talk to it by voice (idea)
+Local transcription with `whisper.cpp` (a small multilingual model, 75-150 MB; on CPU the `base` or `small` model is enough for short Japanese utterances). Flow: hold a key, speak ("部長に、明日の会議は欠席しますと丁寧に伝えて"), the text is transcribed on the PC, a tier (c) consult turns it into a draft that appears as candidates in the rewrite menu, and nothing is typed into the application until the user chooses one. Audio is never written to disk and never leaves the PC; only the transcribed text may go to tier (c)(2) after the same confirmation. The microphone is opened only while the key is held, with a visible indicator. Not planned before tier (b) works well.
+
+### Privacy boundary
+| | Reads | Keeps | Sends |
+|---|---|---|---|
+| (a) Basic (today) | Text the IME itself receives; sentence before the cursor and a few words after (when the application offers them); executable name; browser tab title (only to pick a tone); clipboard text when the sequence number changed (not password-manager / excluded formats, <= 500 units) | RAM: topics (half after 10 min, gone after 30), copy history. Disk (user profile folder only): learned counters, suppress list, per-application choices, number style, typo pairs, my information, pinned copies, files the user made | Nothing |
+| Rewrite menu (stage 4) | The selected text (only when the user reconverts) | Nothing (candidates are `NO_LEARNING`) | Nothing |
+| (b) Small AI | Same text as (a) for the decision it makes; no extra sources | Model file; nothing about the text | Nothing (local) |
+| (c)(1) Local large model | The selected text / the consult question | Nothing | Nothing (local) |
+| (c)(2) Server | The text the user chose to send | Nothing in the IME; the server's policy is stated in the confirmation | Only that text and the random install key; never typing, clipboard history, window titles, application names |
+| Update check (stage 6) | Nothing from the user | Nothing | One GET to `api.github.com` (the version question), only when the menu item is pressed |
+| Voice (idea) | Microphone while the key is held | No audio on disk | Nothing (local); transcribed text only through (c)(2) with confirmation |
+
+Never read, in any tier: other windows, other processes' text, password / number / telephone / e-mail / URL fields (TSF InputScope), private (incognito) fields.
+
+### What is still open
+Needs a real Windows PC (everything in stages 1-4 is compiled and unit-tested on Linux, not exercised):
+1. The suggest window with no composition (stage 1): whether it is drawn, its position, Ctrl+1/2/3 and Ctrl+Delete.
+2. Gray inline completion (stage 3): how each application paints the display attribute; applications that read the composition string; the `OnCompositionTerminated` cleanup.
+3. The "覚えました" notice window (position, 1.5 s timer).
+4. Browser tab-title tone and executable name in real applications (UWP host process names).
+5. Rewrite menu: that the TSF reconversion of a selection reaches `Session::ConvertReverse`, that the merged sentence segment commits cleanly, that Esc returns the original text, and the quality of the rule-based rewrites on real sentences.
+6. Quick word register: that the hidden controls leave a sensible window, and that the server reloads the dictionary.
+7. Ctrl+Delete on the zero-query list (stage 4) and Ctrl+Delete in the Prediction state.
+8. Hiragana helpers: the segmentation Mozc really produces for "たべてもいい", "ことが", "ときは" (the rule looks at the reading of a segment plus the previous segment's top candidate).
+9. Update check and installer launch (stage 6): proxy behaviour, SmartScreen / UAC prompts, the msiexec upgrade of the same product code.
+10. Speed on a slow PC; memory with tier (b) (not built).
+
+Known problems / limits:
+- The rewrite rules are not a language model. Only the last clause of a sentence is changed to the other register, verbs they do not know are skipped, and a few forms (a past tense with an unlisted kanji verb, `てる`) are left alone. The 上司へ style does not know who the subject is except for the honorific words listed in the code.
+- A merged sentence loses the converter's per-segment candidates while a rewrite applies (see stage 4).
+- Hiragana helpers look only at one segment and its neighbour; compound uses (こと inside a longer phrase) are not seen.
+- The data tables are Wikipedia-flavoured (see above); the Linux CI proves logic, not feel.
+
+## Stage 6: updating without a developer
+**Releases.** When the Windows CI `build_x64` job succeeds on `main`, the
+`release` job (`.github/workflows/windows.yaml`, `permissions: contents: write`,
+the workflow's own `GITHUB_TOKEN`) creates a GitHub release named
+`sakiyomi <id>` with the tag `build-<id>` and one asset `sakiyomi.msi`. The id
+is `YYYYMMDD-HHMM-<short sha>` (UTC), computed in the build job and written into
+`src/base/sakiyomi_build_id.inc` before the build, so the same id is in the
+binary and in the tag. The newest 10 builds are kept; older ones and their tags
+are removed. Download without logging in:
+- latest page: https://github.com/riririyo/run-with-you-ime/releases/latest
+- direct file: https://github.com/riririyo/run-with-you-ime/releases/latest/download/sakiyomi.msi
+
+**"更新を確認" (language bar menu, bottom right).** Pressing it runs
+`mozc_tool --mode=update_check` (`gui/tool/sakiyomi_update_win.cc`, WinHTTP, no
+Qt). **It never checks by itself.** What happens:
+1. One unauthenticated `GET https://api.github.com/repos/riririyo/run-with-you-ime/releases/latest`
+   (system proxy settings, 10 s timeouts). Only the version question is sent;
+   no text, no settings, no window titles. If it fails (no network, proxy,
+   rate limit, anything): "確認できませんでした" and it ends.
+2. The tag is compared with the embedded build id (`IsNewer` in
+   `base/sakiyomi_update.cc`; a developer build, id `dev`, counts as older than
+   every release). Not newer: "いま入っている版が最新です。"
+3. Newer: "新しい版があります。ダウンロードして入れますか？" Yes: the msi is
+   downloaded to `%TEMP%\sakiyomi-update\sakiyomi.msi` (only from
+   `https://github.com/riririyo/run-with-you-ime/releases/download/...msi`,
+   `IsTrustedDownloadUrl`; at most 400 MB), the SHA-256 is checked when GitHub
+   gave a digest, then `msiexec /i` is started (Windows asks for permission
+   itself). No: nothing is downloaded.
+The logic that can be tested without Windows (build id parsing, the version
+comparison, reading the GitHub JSON, the URL check) is in `base/sakiyomi_update.{h,cc}`
+with `base/sakiyomi_update_test.cc`. The WinHTTP / msiexec part is compiled in
+CI but not exercised there.
+
+**How to update by hand.** Open the latest page above, download `sakiyomi.msi`,
+run it. Or use the language bar menu "更新を確認". Settings and learned data
+live in the user profile folder and are kept (the product identifiers are the
+same, so the msi upgrades in place). A restart or sign-out may be needed before
+the new input method DLL is used by every application.
+
 ## Data licenses
 `src/data/continuation/*.inc`: derived from Japanese Wikipedia (CC BY-SA 4.0)
 and databricks-dolly-15k-ja (CC BY-SA 3.0); association order refined with

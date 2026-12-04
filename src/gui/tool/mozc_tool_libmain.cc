@@ -39,6 +39,7 @@
 #include "base/init_mozc.h"
 #include "base/run_level.h"
 #include "gui/base/debug_util.h"
+#include "gui/tool/sakiyomi_update_win.h"
 
 #ifdef __APPLE__
 #include <cstdlib>
@@ -310,6 +311,11 @@ int RunMozcTool(int argc, char *argv[]) {
   // Update JumpList if available.
   mozc::gui::WinUtil::KeepJumpListUpToDate();
 #endif  // _WIN32
+
+  if (absl::GetFlag(FLAGS_mode) == "update_check") {
+    // sakiyomi: only runs when the language bar item was pressed.
+    return mozc::gui::RunUpdateCheck();
+  }
 
   if (absl::GetFlag(FLAGS_mode) == "config_dialog") {
     if (!absl::GetFlag(FLAGS_config_tab).empty()) {

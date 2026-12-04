@@ -55,6 +55,8 @@ class TipLangBarCallback : public IUnknown {
     // Run with you: open the matching tab of the settings dialog.
     kCopyHistory = 23,
     kMyInfo = 24,
+    // sakiyomi: "更新を確認" (only when pressed).
+    kCheckUpdate = 25,
 
     // Help Menu
     kHelp = 30,

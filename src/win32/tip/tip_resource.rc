@@ -161,6 +161,7 @@ BEGIN
     IDS_WORD_REGISTER       "単語登録"
     IDS_COPY_HISTORY        "コピー履歴"
     IDS_MY_INFO             "自分の情報（メアドなど）"
+    IDS_CHECK_UPDATE        "更新を確認"
     IDS_HELP                "ヘルプ"
     IDS_CANCEL              "キャンセル"
 #if defined(GOOGLE_JAPANESE_INPUT_BUILD)
@@ -206,6 +207,7 @@ BEGIN
     IDS_WORD_REGISTER       "Add Word"
     IDS_COPY_HISTORY        "Copy history"
     IDS_MY_INFO             "My information"
+    IDS_CHECK_UPDATE        "Check for updates"
     IDS_HELP                "Help"
     IDS_CANCEL              "Cancel"
 #if defined(GOOGLE_JAPANESE_INPUT_BUILD)
