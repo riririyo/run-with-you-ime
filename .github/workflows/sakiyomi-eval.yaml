@@ -76,7 +76,8 @@ jobs:
           mkdir -p ../smalllm && cd ../smalllm
           # llama.cpp: prebuilt binaries and the matching source (converter).
           curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/ggml-org/llama.cpp/releases/latest -o release.json || { echo "no llama.cpp release info (skipped)"; exit 0; }
-          ASSET=$(python3 -I -c "import json; d=json.load(open('release.json')); print(next((a['browser_download_url'] for a in d['assets'] if 'bin-ubuntu-x64' in a['name'] and not any(x in a['name'] for x in ('vulkan','rocm','openvino','sycl','cuda'))), ''))")
+          python3 -I -c "import json; d=json.load(open('release.json')); print('llama.cpp', d.get('tag_name')); [print('  asset', a['name']) for a in d.get('assets', [])]"
+          ASSET=$(python3 -I -c "import json; d=json.load(open('release.json')); print(next((a['browser_download_url'] for a in d['assets'] if 'ubuntu' in a['name'] and 'x64' in a['name'] and not any(x in a['name'] for x in ('vulkan','rocm','openvino','sycl','cuda','s390x','arm'))), ''))")
           SRC=$(python3 -I -c "import json; print(json.load(open('release.json'))['tarball_url'])")
           [ -n "$ASSET" ] || { echo "no llama.cpp binary found (skipped)"; exit 0; }
           curl -fsSL -o llama.pkg "$ASSET" || exit 0
