@@ -335,6 +335,10 @@ class Evaluator {
       config.set_history_learning_level(config::Config::READ_ONLY);
     }
     const bool on = config_name_ != "off";
+    // all_live1..3: the live conversion confidence rule at that level.
+    if (absl::StartsWith(config_name_, "all_live") && config_name_.size() == 9) {
+      config.set_run_with_you_live_confidence(config_name_[8] - '0');
+    }
     request.set_zero_query_suggestion(on);
     config.set_run_with_you_continuation(on);
     config.set_run_with_you_inline_completion(config_name_ != "cont" && on);

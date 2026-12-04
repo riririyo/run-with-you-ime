@@ -32,9 +32,14 @@ done
 # the repository; the AJIMEE-Bench set (CC BY-SA 3.0, not vendored) is used
 # only when SAKIYOMI_AJIMEE_SET points to a TSV made by make_conv_set.py.
 CONV_OWN=evaluation/sakiyomi/data/conv_set.tsv
-for c in off all; do
+CONV_GIB=evaluation/sakiyomi/data/conv_gibberish.tsv
+for c in off all all_live1 all_live2 all_live3; do
   prof=$(mktemp -d)
   "$BIN" --pass=conv --config="$c" --conv_set="$CONV_OWN" --conv_name=own \
+    --profile="$prof" --out="$RAW" $EXTRA >/dev/null
+  rm -rf "$prof"
+  prof=$(mktemp -d)
+  "$BIN" --pass=conv --config="$c" --conv_set="$CONV_GIB" --conv_name=gibberish \
     --profile="$prof" --out="$RAW" $EXTRA >/dev/null
   rm -rf "$prof"
   if [ -n "${SAKIYOMI_AJIMEE_SET:-}" ] && [ -s "${SAKIYOMI_AJIMEE_SET}" ]; then

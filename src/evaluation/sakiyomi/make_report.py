@@ -10,6 +10,9 @@ NAMES = {
     "all": "all on (default)",
     "all_notopic": "all on, topic memory emptied before each sentence",
     "all_ai": "all on + small AI",
+    "all_live1": "all on + live confidence level 1 (careful)",
+    "all_live2": "all on + live confidence level 2",
+    "all_live3": "all on + live confidence level 3 (strong)",
 }
 
 
@@ -141,16 +144,16 @@ def main():
             out.append("| %s | %s | %s | %s | %s |" % (
                 st, cat, r.get("n"), r.get("exact"), r.get("cer")))
       out.append("")
-    shown = [f for f in fails if len(f) >= 6 and f[1] == "all"]
+    shown = [f for f in fails if len(f) >= 6 and f[1] in ("all", "all_live2")]
     if shown:
-      out.append("Failures (configuration all; expected -> got):\n")
+      out.append("Failures (configuration all or all_live2, first column; expected -> got):\n")
       for st in sorted({f[0] for f in shown}):
         out.append("<details><summary>%s: %d failures</summary>\n" % (
             st, len([f for f in shown if f[0] == st])))
         out.append("```")
         for f in shown:
           if f[0] == st:
-            out.append("%s\t%s\t%s -> %s" % (f[2], f[3], f[4], f[5]))
+            out.append("%s\t%s\t%s\t%s -> %s" % (f[1], f[2], f[3], f[4], f[5]))
         out.append("```\n</details>\n")
   if learn:
     out.append("### With personal learning on\n")

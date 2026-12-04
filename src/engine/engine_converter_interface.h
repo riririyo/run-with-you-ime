@@ -77,6 +77,12 @@ struct ConversionPreferences {
   // Live conversion must not select an exact CANDIDATE_ONLY English spelling.
   // Ordinary explicit conversion and suggestion do not set this option.
   bool prevent_candidate_only_english_auto_selection = false;
+
+  // Live conversion display only: a rare kanji first candidate is replaced by
+  // the hiragana / katakana of the segment (engine/live_confidence.h), the
+  // strength comes from Config::run_with_you_live_confidence. Explicit Space
+  // conversion does not set this.
+  bool demote_rare_live_candidates = false;
 };
 
 // Class handling ConverterInterface with a session state.  This class

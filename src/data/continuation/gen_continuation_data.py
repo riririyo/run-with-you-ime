@@ -34,6 +34,7 @@ HIRA_GAP = re.compile(r'^[ぁ-ゟー、]{0,6}$')
 ASSOC_VALUES = 8
 FLOW_VALUES = 6
 MIN_DOC_COUNT = 1
+PARAMS = {'min_c': 2, 'min_lift': 2.0, 'max_df': 1.0, 'flow_min': 1.5, 'lo': 10, 'hi': 70, 'flow_base': 30}
 
 
 def script(c):
@@ -161,7 +162,9 @@ def build(docs, weights):
       # rare pairs; frequent everywhere words (idf near 0) are dropped.
       p_b = df[b] / nd
       lift = (c / df[a]) / p_b
-      if c < 2 or lift < 2.0:
+      if c < PARAMS['min_c'] or lift < PARAMS['min_lift']:
+        continue
+      if df[b] / nd > PARAMS['max_df']:
         continue
       score = math.log(1 + c) * math.log(1 + lift)
       row.append((b, score))
@@ -169,13 +172,13 @@ def build(docs, weights):
     row = row[:ASSOC_VALUES]
     if len(row) >= 2:
       top = row[0][1]
-      assoc[a] = [(w, max(1, min(99, int(round(sc / top * 60 + 10)))))
+      assoc[a] = [(w, max(1, min(99, int(round(sc / top * (PARAMS['hi'] - PARAMS['lo']) + PARAMS['lo'])))))
                   for w, sc in row]
   flow = {}
   for a, d in flow_c.items():
     row = sorted(d.items(), key=lambda x: (-x[1], x[0]))[:FLOW_VALUES]
-    row = [(w, max(1, min(99, int(round(30 + 22 * math.log(c)))))) for w, c in row
-           if c >= 1.5]
+    row = [(w, max(1, min(99, int(round(PARAMS['flow_base'] + 22 * math.log(c)))))) for w, c in row
+           if c >= PARAMS['flow_min']]
     if row:
       flow[a] = row
   return assoc, flow
@@ -190,6 +193,8 @@ def main():
       extra = args[1]
     elif args[0] == '--extra-weight':
       extra_weight = float(args[1])
+    elif args[0].startswith('--p-'):
+      PARAMS[args[0][4:]] = float(args[1])
     args = args[2:]
   out = args[0]
   docs = read_corpus()

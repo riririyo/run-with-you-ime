@@ -4853,6 +4853,8 @@ bool Session::MaybeStartLiveConversionInternal(
   // Live presentation is not an explicit choice of a candidate-only spelling.
   // Keep Japanese conversion active and select a native Japanese result.
   live_preferences.prevent_candidate_only_english_auto_selection = true;
+  // Rare kanji are not forced on gibberish while typing (display only).
+  live_preferences.demote_rare_live_candidates = true;
   // Use the same client context as ordinary conversion.  The compatibility
   // ConvertWithPreferences wrapper supplies an empty Context, which discards
   // preceding_text needed by the contextual particle reranker in live mode.
