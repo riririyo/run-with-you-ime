@@ -856,52 +856,112 @@ homophones.
 - Not verified on a real PC: that Windows delivers the wheel to the renderer
   window (it should with "scroll inactive windows when hovering", the default).
 
-### D. Small AI tier (not built; measured, integration not started)
-Recipe: `tools/run_with_you/make_small_lm_gguf.py` (llm-jp/llm-jp-3-150m,
-Apache-2.0, unmodified; llama.cpp cannot read its Unigram `tokenizer.json`, so
-a sentencepiece `tokenizer.model` is written from the same pieces first).
-Result: Q4_K_M **103 MB** (Q5_K_M 115 MB; the 99k-piece vocabulary is half of
-it). Measured on the 2-CPU dev machine with llama.cpp's own tools:
+### D. Small AI tier (built, opt-in, off by default)
+Model: llm-jp/llm-jp-3-150m (Apache-2.0, unmodified) as Q4_K_M, 103,276,768
+bytes, made by `tools/run_with_you/make_small_lm_gguf.py` (llama.cpp cannot
+read its Unigram `tokenizer.json`, so a sentencepiece `tokenizer.model` is
+written from the same pieces first). The msi does not contain it.
 
-| | |
-|---|---|
-| prompt, 48 tokens (llama-bench, Q4_K_M, 2 threads) | 1750 tokens/s = 27 ms |
-| generation (Q4_K_M) | 257 tokens/s = 4 ms per token |
-| one /completion, 11 prompt tokens + 8 tokens | 60 ms |
-| 3 candidates (top-3 first tokens, then 6 tokens each) incl. HTTP | median 96 ms, p95 126 ms |
-| quality, 300-sentence eval set, 1105 units, "continuation starts with the next unit" | top-1 12.8 %, top-3 19.7 % (fp32: 12.3 / 12.7 with beam search) |
+Measured on the 2-CPU dev machine: prompt of 48 tokens 27 ms, 4 ms per
+generated token, one request (11 + 8 tokens) 60 ms, three candidates 96 ms
+median / 126 ms p95.
 
-For comparison the table decoder has 7.0 / 7.4 % on the stricter harness rule
-(exact word), so the numbers are not the same measure, but the model is clearly
-useful and fast enough (well under 150 ms for one request).
+How it works (design (b): improve the candidates and the gray text at the 1st
+to 3rd typed kana, no push path):
+- `prediction/small_lm.{h,cc}`: one background worker. `Decode` asks for the
+  continuation of the text before the cursor when the list after a commit is
+  built (priming), and again when typing pauses; the answer is cached by the
+  last 120 characters of the text. At the next key the cache is read; if the
+  answer is not there yet the key simply goes on without it. A candidate that
+  is a prefix of the model's continuation gets a cost bonus of up to 300
+  (`DictionaryPredictor::MaybeBoostSmallLmCandidates`). The chain / repeat
+  rules (A) apply to the model's words too. Nothing waits for the model.
+- Windows: `session/small_lm_pipe_backend.{h,cc}` talks to a second
+  `mozc_zenz_scorer.exe --small-lm` (own pipe, own mutex, own model path) over
+  the same wire protocol as Zenz (`zenz_wire_protocol.h`). It is started only
+  when the setting is on and the model file exists.
+- Self-test: the first 20 requests are timed; if the median is above 150 ms
+  the feature switches itself off. Failures before the first answer do not
+  count. Status is written to `<profile>/small_lm/status.txt`.
+- No text is sent anywhere: the model runs on the PC (127.0.0.1 only).
 
-**Integration: not started, and why.** The pieces exist (`zenz_scorer` runs a
-llama-server and takes "prompt in, greedy text out" over a local pipe, with its
-own timeouts; its pipe name, model path and single-instance mutex are options),
-but every route to the user needs Windows-only code that CI can only compile
-(about 60-90 minutes per round) and that touches the typing path's async
-machinery:
-1. a second scorer instance (own pipe + mutex + model path) started only when
-   the setting is on, and a client class like `ZenzNamedPipeClient` for it;
-2. a way to deliver an answer that arrives *after* the list was drawn. Zenz
-   live correction has a timer callback for this, but only inside the live
-   conversion state; the zero-query list after a commit has none, so a push
-   path (or a "prefetch while typing, use at the next key" design: ask for the
-   continuation of the current text when typing pauses, merge into the
-   candidates / gray text at the next key) has to be added to `Session` and the
-   TIP;
-3. the merge (cut the continuation at a boundary, apply the chain / repeat
-   rules, keep the table candidates first unless the model is confident);
-4. the opt-in UI: settings + tray switch, download button (GitHub Release asset
-   `llm-jp-3-150m-Q4_K_M.gguf` with SHA-256 check, same URL-trust rules as the
-   update check), self-test of the first 20 requests with auto-off above 150 ms;
-5. a harness config: a llama-server step in the eval job (the model can be
-   fetched in CI, it is 103 MB) so that after-commit / kana-N hit rates and KSR
-   can be measured with and without the model.
-Item 2 is the real design decision (it decides whether the after-commit list
-or only the typing-time candidates improve; the browser prototype saw most of
-the gain at the 1st-3rd typed kana, which the prefetch design serves), so it
-should be settled by the owner before code is written.
+How to turn it on (owner): settings dialog, "sakiyomi" tab, "small AI"
+checkbox; press the download button (fetches
+`https://github.com/riririyo/run-with-you-ime/releases/download/small-lm-v1/llm-jp-3-150m-Q4_K_M.gguf`
+and checks SHA-256
+`64a2504b178000bdaa39217c35c583c5fd225387da2780dc6532771771119706`
+before using it). Or the tray menu item "small AI (prediction) on/off". The
+tag `small-lm-v1` is **not published yet** (creating it was refused with 403):
+upload `llm-jp-3-150m-Q4_K_M.gguf` by hand (release notes draft in
+`/tmp/relnotes.md` on the dev machine). Until then the download button reports
+"not available" and the eval job builds the model from the original instead.
+
+Evaluation (300 sentences, 1405 units; one run each in GitHub Actions, run
+47361736451; between two runs of the same configuration the numbers move by
+about +-0.4 points, so differences below that are noise):
+
+| configuration | after commit top-1/3 | 1 kana top-1/3 | 2 kana | 3 kana | KSR % |
+|---|---|---|---|---|---|
+| off | 0 / 0 | 7.7 / 16.1 | 21.2 / 28.7 | 36.8 / 45.3 | 3.5 |
+| all on (default) | 7.0 / 7.4 | 8.1 / 17.1 | 21.4 / 28.5 | 36.6 / 45.2 | 6.8 |
+| all on + small AI | 7.0 / 7.4 | 7.5 / 16.2 | 20.8 / 27.9 | 36.5 / 45.1 | 6.7 |
+
+**Result: in this harness the small model brings no measurable gain** (hit
+rates and KSR are inside the noise; key latency median 0.15 ms, p95 1.29 ms,
+the model runs in the background). The harness asks the model synchronously
+and counts only exact next-word matches, so a real PC with a person typing may
+differ, but there is no evidence yet to switch it on by default. It stays an
+opt-in experiment; the harness step (`all_ai`) is ready to re-measure.
+
+Known risks (not verified on a real PC): compatibility of the llama-server
+that `mozc_zenz_scorer` starts with this GGUF (the CI uses a current
+llama.cpp, the shipped one may be older); behaviour of the second pipe server
+next to Zenz on a real machine; the download button's WinHTTP path.
+
+### E. Update check and download: why it failed
+`sakiyomi_update_win.cc`: `HttpGet` now reports which WinHTTP call failed (or
+the HTTP status) in the dialog text, retries once with
+`WINHTTP_ACCESS_TYPE_DEFAULT_PROXY` when the automatic-proxy attempt fails,
+and enables TLS 1.2 / 1.3 explicitly (`WINHTTP_OPTION_SECURE_PROTOCOLS`). The
+model download uses the same function. Not yet confirmed on the owner's PC.
+
+### F. Owner feedback after D
+- Right-click on a candidate (conversion list, suggestions, next-word list):
+  menu "この候補を出さない" (next to "先頭に固定" in the conversion list).
+  History items are deleted from the history; default dictionary words get a
+  suppression entry (抑制単語) in the user dictionary for that reading, so they
+  show up in the word list (user dictionary tool), where deleting the entry
+  brings the word back; words of the next-word list go to the continuation
+  suppression list (not in the word list; they live in
+  `<profile>/continuation` data). The notice "出さないようにしました：<word>"
+  is shown. Ctrl+Delete does the same for conversion / prediction candidates
+  and for the first next-word candidate (it already suppressed default words;
+  it now also shows the notice). Left-click is unchanged. New session command
+  `SUPPRESS_CANDIDATE` (id + the word the user saw; refused when it does not
+  match).
+- Vulgar / slang words: "まんこ" had only kanji entries (漫湖, 万子, ...), so
+  live conversion picked an unrelated one. `data/dictionary_manual/
+  general_override.txt` now has kana / katakana entries (まんこ, おまんこ,
+  ちんこ, ちんぽこ, おちんちん, おちんぽ, うんち) with lower cost than the rare
+  kanji. mozc's suggestion filter is applied only to SUGGESTION / PREDICTION
+  requests (exactly the reading typed is exempt in PREDICTION), never to
+  conversion, so the same words were added to
+  `data/dictionary_oss/suggestion_filter.txt` to keep them out of unasked
+  popups; the next-word list and gray text skip them via
+  `ContinuationUser::IsVulgar`. The harness (`--pass=words`) types seven such
+  words: live conversion and the first conversion candidate are the kana form
+  and nothing shows before the last key (7 of 7 ok). F6 -> 覚えました uses the
+  generic rewriter path and is not word specific; not exercised on a PC.
+- Candidate window width: on Windows the table layout keeps a minimum width
+  (8 full-width characters) and, within one composition (updates less than 2 s
+  apart), only grows.
+- 5 suggestions by default on Windows (`suggestions_size`, stored choices are
+  kept; settings spin box 1-9, so 3 / 5 / 9 work). The next-word list follows
+  the setting, mouse-wheel / Alt+Down paging pages by what is shown, and
+  Ctrl+4 ... Ctrl+9 take the 4th ... 9th (Ctrl+1-3 as before). Harness
+  (`all_s5`): top-5 is reported; at 1 kana top-1/3/5 = 8.2 / 17.2 / 22.3
+  (3 shown: 8.1 / 17.1), KSR 6.5 against 6.8 (noise; picks at rank 4-5 are only
+  taken when they save more keys than the walk costs).
 
 ## Data licenses
 `src/data/continuation/*.inc`: derived from Japanese Wikipedia (CC BY-SA 4.0)
