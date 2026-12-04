@@ -1,0 +1,56 @@
+name: sakiyomi evaluation (Linux)
+
+# Builds the evaluation harness (release-like -c opt build of the real engine
+# and session with the OSS dictionary) and runs the hand-written evaluation
+# set with each feature on / off. The report is printed into the log, the job
+# summary and the artifact "sakiyomi-eval-report".
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  eval:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Setup
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libibus-1.0-dev qt6-base-dev
+          echo "ANDROID_NDK_HOME=" >> $GITHUB_ENV
+
+      - name: Cache bazel
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/bazel
+          key: bazel-linux-opt-eval-${{ hashFiles('src/MODULE.bazel', 'src/.bazelversion') }}
+
+      - name: Build the harness
+        working-directory: ./src
+        run: bazelisk build -c opt //evaluation/sakiyomi:sakiyomi_eval
+
+      - name: Run the evaluation
+        working-directory: ./src
+        run: |
+          evaluation/sakiyomi/run_eval.sh ../sakiyomi_eval_report.md
+          cat ../sakiyomi_eval_report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the report
+        uses: actions/upload-artifact@v4
+        with:
+          name: sakiyomi-eval-report
+          path: sakiyomi_eval_report.md

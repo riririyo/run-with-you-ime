@@ -1,0 +1,774 @@
+// Copyright 2026 sakiyomi contributors (BSD-3-Clause, same terms as Mozc).
+// All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are
+// met:
+//
+//     * Redistributions of source code must retain the above copyright
+// notice, this list of conditions and the following disclaimer.
+//     * Redistributions in binary form must reproduce the above
+// copyright notice, this list of conditions and the following disclaimer
+// in the documentation and/or other materials provided with the
+// distribution.
+//     * Neither the name of Google Inc. nor the names of its
+// contributors may be used to endorse or promote products derived from
+// this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+// OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+// LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+// sakiyomi evaluation harness.
+//
+// Drives the real session (OSS dictionary, desktop request, live conversion
+// on, the way the Windows client uses the server) with the hand-written
+// evaluation set: every sentence is typed in romaji key by key, in order, so
+// that the topic memory, the user history and the "next word" candidates see
+// what a person would have typed before.
+//
+// Two passes per configuration:
+//  - observe: the simulated user never takes a suggestion; after each key the
+//    candidate list and the gray text are checked against the words still to
+//    be typed (hit rates, gray text precision, per-key latency).
+//  - take:    the simulated user takes a correct suggestion within the first
+//    three as soon as one is offered (keystroke saving rate).
+// and an optional "chain" check: take the first "next word" candidate 15
+// times in a row and look for loops / repeats.
+//
+// One configuration and one pass per process (the IME keeps some state in
+// process-wide objects). tools: src/evaluation/sakiyomi/run_eval.sh runs all
+// of them and writes the markdown report.
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "absl/flags/flag.h"
+#include "absl/strings/match.h"
+#include "absl/strings/str_cat.h"
+#include "absl/strings/str_format.h"
+#include "absl/strings/str_split.h"
+#include "absl/strings/string_view.h"
+#include "base/file_util.h"
+#include "base/init_mozc.h"
+#include "base/system_util.h"
+#include "base/util.h"
+#include "composer/table.h"
+#include "config/config_handler.h"
+#include "data_manager/oss/oss_data_manager.h"
+#include "engine/engine.h"
+#include "prediction/topic_memory.h"
+#include "protocol/candidate_window.pb.h"
+#include "protocol/commands.pb.h"
+#include "protocol/config.pb.h"
+#include "session/session.h"
+#include "session/session_handler.h"
+
+ABSL_FLAG(std::string, eval_set, "", "eval_set.tsv");
+ABSL_FLAG(std::string, profile, "", "Fresh user profile directory");
+ABSL_FLAG(std::string, config, "all",
+          "off | cont | all | all_notopic | all_zenztopic (see --help)");
+ABSL_FLAG(std::string, pass, "observe", "observe | take | chain");
+ABSL_FLAG(int32_t, limit, 0, "Use only the first N conversations (0 = all)");
+ABSL_FLAG(std::string, out, "", "Append one result line (key=value) here");
+ABSL_FLAG(bool, verbose, false, "Print every observation");
+
+namespace mozc {
+namespace {
+
+using SteadyClock = std::chrono::steady_clock;
+
+struct Group {
+  std::string romaji;
+  std::string kana;
+};
+
+struct Token {
+  std::string surface;
+  std::string reading;
+  std::vector<Group> groups;
+  int unit = 0;
+};
+
+struct Sentence {
+  int conversation = 0;
+  std::string app;
+  std::string text;
+  std::vector<Token> tokens;
+};
+
+std::vector<Sentence> LoadEvalSet(const std::string& path) {
+  std::vector<Sentence> out;
+  std::ifstream in(path);
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.empty() || line[0] == '#') continue;
+    std::vector<std::string> cols = absl::StrSplit(line, '\t');
+    if (cols.size() != 4) continue;
+    Sentence s;
+    s.conversation = std::stoi(cols[0]);
+    s.app = cols[1];
+    s.text = cols[2];
+    int unit = 0;
+    for (absl::string_view u : absl::StrSplit(cols[3], '|')) {
+      for (absl::string_view w : absl::StrSplit(u, ' ')) {
+        std::vector<std::string> parts = absl::StrSplit(w, '/');
+        if (parts.size() != 3) continue;
+        Token t;
+        t.surface = parts[0];
+        t.reading = parts[1];
+        t.unit = unit;
+        for (absl::string_view g : absl::StrSplit(parts[2], ',')) {
+          const size_t colon = g.find(':');
+          if (colon == absl::string_view::npos || colon == 0) continue;
+          t.groups.push_back(
+              {std::string(g.substr(0, colon)), std::string(g.substr(colon + 1))});
+        }
+        s.tokens.push_back(std::move(t));
+      }
+      ++unit;
+    }
+    out.push_back(std::move(s));
+  }
+  return out;
+}
+
+size_t Chars(absl::string_view s) { return Util::CharsLen(s); }
+
+// A group whose romaji is a lone consonant (the first half of っ) does not
+// end on a kana boundary: the composition shows a pending letter.
+bool CompletesKana(const Group& g) {
+  return !(g.kana == "っ" && g.romaji.size() == 1);
+}
+
+std::vector<double>& Latencies(const std::string& name) {
+  static std::map<std::string, std::vector<double>> all;
+  return all[name];
+}
+
+double Percentile(std::vector<double> v, double p) {
+  if (v.empty()) return 0;
+  std::sort(v.begin(), v.end());
+  const size_t i = std::min(v.size() - 1,
+                            static_cast<size_t>(p * (v.size() - 1) + 0.5));
+  return v[i];
+}
+
+struct Counter {
+  int64_t n = 0;
+  int64_t top1 = 0;
+  int64_t top3 = 0;
+};
+
+struct Stats {
+  int sentences = 0;
+  int units = 0;
+  int64_t baseline_keys = 0;
+  int64_t used_keys = 0;
+  int64_t picks_zero_query = 0;
+  int64_t picks_suggest = 0;
+  int64_t gray_accepts = 0;
+  // Index 0: right after a commit (zero query); 1..3: typed kana; 4: 4 or
+  // more typed kana.
+  Counter prefix[5];
+  int64_t observations = 0;  // kana boundaries while typing
+  int64_t gray_shown = 0;
+  int64_t gray_correct = 0;
+  int64_t conv_units = 0;
+  int64_t conv_live_ok = 0;
+  int64_t conv_found = 0;
+  // chain check
+  int chains = 0;
+  int chain_steps = 0;
+  int chain_repeats = 0;
+  int chain_recent = 0;
+  int chain_short = 0;
+  std::vector<std::string> chain_examples;
+};
+
+std::string PreeditValue(const commands::Output& output) {
+  std::string out;
+  for (const auto& seg : output.preedit().segment()) {
+    if (seg.is_inline_completion()) continue;
+    out += seg.value();
+  }
+  return out;
+}
+
+struct Cand {
+  std::string value;
+  int id = 0;
+};
+
+std::vector<Cand> SuggestCands(const commands::Output& output) {
+  std::vector<Cand> out;
+  if (!output.has_candidate_window()) return out;
+  const auto& w = output.candidate_window();
+  if (w.category() != commands::SUGGESTION &&
+      w.category() != commands::PREDICTION) {
+    return out;
+  }
+  for (const auto& c : w.candidate()) {
+    out.push_back({c.value(), static_cast<int>(c.id())});
+  }
+  return out;
+}
+
+class Evaluator {
+ public:
+  Evaluator(std::string config_name, std::string pass)
+      : config_name_(std::move(config_name)), pass_(std::move(pass)) {}
+
+  bool Init() {
+    auto engine = Engine::CreateEngine(std::make_unique<oss::OssDataManager>());
+    if (!engine.ok()) return false;
+    handler_ = std::make_unique<SessionHandler>(*std::move(engine));
+    session_ = handler_->NewSession();
+    commands::Request request;
+    config::Config config = config::ConfigHandler::GetCopiedConfig();
+    // The user's setup: live conversion on (Mozkey default). Zenz cannot run
+    // here (no llama-server), so its live correction is off in every
+    // configuration; nothing else of Zenz is touched.
+    config.set_use_live_conversion(true);
+    config.set_use_zenz_live_correction(false);
+    const bool on = config_name_ != "off";
+    request.set_zero_query_suggestion(on);
+    config.set_run_with_you_continuation(on);
+    config.set_run_with_you_inline_completion(config_name_ != "cont" && on);
+    session_->SetRequest(request);
+    session_->SetConfig(config);
+    auto table = std::make_shared<composer::Table>();
+    table->InitializeWithRequestAndConfig(request, config);
+    session_->SetTable(table);
+    commands::Capability capability;
+    capability.set_inline_completion(true);
+    session_->set_client_capability(capability);
+    commands::Command on_cmd;
+    on_cmd.mutable_input()->set_type(commands::Input::SEND_COMMAND);
+    on_cmd.mutable_input()->mutable_command()->set_type(
+        commands::SessionCommand::TURN_ON_IME);
+    session_->SendCommand(&on_cmd);
+    return true;
+  }
+
+  void Run(const std::vector<Sentence>& sentences, int limit) {
+    int current = -1;
+    int conversations = 0;
+    for (const Sentence& s : sentences) {
+      if (s.conversation != current) {
+        if (limit > 0 && conversations >= limit) break;
+        current = s.conversation;
+        ++conversations;
+        // A new conversation: a new topic (as if more than 30 minutes had
+        // passed) and an empty text field.
+        prediction::TopicMemory::Global().Clear();
+        field_text_.clear();
+        last_output_.Clear();
+      }
+      if (config_name_ == "all_notopic") {
+        prediction::TopicMemory::Global().Clear();
+      }
+      app_ = s.app;
+      if (pass_ == "chain") {
+        if (s.tokens.empty() || &s != &FirstOfConversation(sentences, s)) {
+          continue;
+        }
+        Chain(s);
+      } else {
+        TypeSentence(s);
+      }
+    }
+  }
+
+  const Stats& stats() const { return stats_; }
+
+ private:
+  static const Sentence& FirstOfConversation(const std::vector<Sentence>& all,
+                                             const Sentence& s) {
+    for (const Sentence& x : all) {
+      if (x.conversation == s.conversation) return x;
+    }
+    return s;
+  }
+
+  void FillContext(commands::Command* cmd) {
+    commands::Context* ctx = cmd->mutable_input()->mutable_context();
+    // What a TSF text store would expose: the text before the cursor.
+    std::string preceding = field_text_;
+    const std::vector<std::string> chars =
+        Util::SplitStringToUtf8Chars(preceding);
+    if (chars.size() > 200) {
+      preceding.clear();
+      for (size_t i = chars.size() - 200; i < chars.size(); ++i) {
+        preceding += chars[i];
+      }
+    }
+    ctx->set_preceding_text(preceding);
+    ctx->set_application_exe_name(app_);
+  }
+
+  // Runs the delayed callbacks (live conversion) the way the client does
+  // after a pause.
+  void RunCallbacks(commands::Command* cmd) {
+    for (int i = 0; i < 4; ++i) {
+      if (!cmd->output().has_callback() ||
+          !cmd->output().callback().has_session_command()) {
+        return;
+      }
+      const commands::SessionCommand sc =
+          cmd->output().callback().session_command();
+      if (sc.type() != commands::SessionCommand::APPLY_LIVE_CONVERSION) return;
+      commands::Command cb;
+      cb.mutable_input()->set_type(commands::Input::SEND_COMMAND);
+      *cb.mutable_input()->mutable_command() = sc;
+      FillContext(&cb);
+      const auto t0 = SteadyClock::now();
+      session_->SendCommand(&cb);
+      Latencies("callback").push_back(
+          std::chrono::duration<double, std::micro>(SteadyClock::now() - t0).count());
+      if (!cb.output().has_preedit() && !cb.output().has_result()) return;
+      *cmd = cb;
+    }
+  }
+
+  commands::Output SendChar(char c) {
+    commands::Command cmd;
+    cmd.mutable_input()->set_type(commands::Input::SEND_KEY);
+    cmd.mutable_input()->mutable_key()->set_key_code(
+        static_cast<unsigned char>(c));
+    FillContext(&cmd);
+    const auto t0 = SteadyClock::now();
+    session_->SendKey(&cmd);
+    Latencies("key").push_back(
+        std::chrono::duration<double, std::micro>(SteadyClock::now() - t0).count());
+    RunCallbacks(&cmd);
+    return cmd.output();
+  }
+
+  commands::Output SendSpecial(commands::KeyEvent::SpecialKey key) {
+    commands::Command cmd;
+    cmd.mutable_input()->set_type(commands::Input::SEND_KEY);
+    cmd.mutable_input()->mutable_key()->set_special_key(key);
+    FillContext(&cmd);
+    session_->SendKey(&cmd);
+    RunCallbacks(&cmd);
+    return cmd.output();
+  }
+
+  commands::Output SendSessionCommand(commands::SessionCommand::CommandType type,
+                                  int id) {
+    commands::Command cmd;
+    cmd.mutable_input()->set_type(commands::Input::SEND_COMMAND);
+    cmd.mutable_input()->mutable_command()->set_type(type);
+    cmd.mutable_input()->mutable_command()->set_id(id);
+    FillContext(&cmd);
+    session_->SendCommand(&cmd);
+    return cmd.output();
+  }
+
+  commands::Output CommitNow() {
+    commands::Command cmd;
+    FillContext(&cmd);
+    session_->Commit(&cmd);
+    return cmd.output();
+  }
+
+  // The longest candidate among the first three that is exactly the next
+  // words (ending on a word boundary) and adds something to what is typed.
+  // Returns {rank, end token} or {-1, -1}; `first_rank` gets the rank of the
+  // first correct candidate (any length) or -1.
+  std::pair<int, int> Match(const std::vector<Cand>& cands,
+                            const Sentence& s, int pos,
+                            size_t typed_kana, int* first_rank) const {
+    *first_rank = -1;
+    int best_rank = -1;
+    int best_end = -1;
+    for (int r = 0; r < static_cast<int>(cands.size()) && r < 3; ++r) {
+      std::string surface;
+      std::string reading;
+      for (int j = pos; j < static_cast<int>(s.tokens.size()); ++j) {
+        surface += s.tokens[j].surface;
+        reading += s.tokens[j].reading;
+        if (surface.size() > cands[r].value.size()) break;
+        if (surface == cands[r].value) {
+          if (Chars(reading) > typed_kana) {
+            if (*first_rank < 0) *first_rank = r;
+            if (j > best_end) {
+              best_end = j;
+              best_rank = r;
+            }
+          }
+          break;
+        }
+      }
+    }
+    return {best_rank, best_end};
+  }
+
+  void Observe(int bucket, int first_rank) {
+    Counter& c = stats_.prefix[std::min(bucket, 4)];
+    ++c.n;
+    if (first_rank == 0) ++c.top1;
+    if (first_rank >= 0 && first_rank < 3) ++c.top3;
+  }
+
+  std::string RemainingReading(const Sentence& s, int pos) const {
+    std::string r;
+    for (int j = pos; j < static_cast<int>(s.tokens.size()); ++j) {
+      r += s.tokens[j].reading;
+    }
+    return r;
+  }
+
+  void Committed(const Sentence& s, int from, int to_inclusive) {
+    for (int j = from; j <= to_inclusive; ++j) field_text_ += s.tokens[j].surface;
+  }
+
+  void TypeSentence(const Sentence& s) {
+    ++stats_.sentences;
+    const bool take = pass_ == "take";
+    for (const Token& t : s.tokens) {
+      for (const Group& g : t.groups) stats_.baseline_keys += g.romaji.size();
+    }
+    int pos = 0;
+    const int n = static_cast<int>(s.tokens.size());
+    while (pos < n) {
+      ++stats_.units;
+      // 1) Right after a commit: the "next word" list.
+      {
+        int first_rank = -1;
+        const std::vector<Cand> cands =
+            last_output_.has_preedit() ? std::vector<Cand>()
+                                       : SuggestCands(last_output_);
+        const auto [rank, end] = Match(cands, s, pos, 0, &first_rank);
+        Observe(0, first_rank);
+        if (absl::GetFlag(FLAGS_verbose)) {
+          std::string list;
+          for (const Cand& c : cands) list += c.value + "|";
+          std::cerr << "ZQ pos=" << pos << " target=" << s.tokens[pos].surface
+                    << " cands=" << list << " rank=" << first_rank << "\n";
+        }
+        if (take && rank >= 0) {
+          last_output_ = SendSessionCommand(
+              commands::SessionCommand::SUBMIT_CANDIDATE, cands[rank].id);
+          if (last_output_.has_result()) {
+            stats_.used_keys += 1;  // Ctrl+1/2/3
+            ++stats_.picks_zero_query;
+            Committed(s, pos, end);
+            pos = end + 1;
+            continue;
+          }
+        }
+      }
+      // 2) Type the unit key by key.
+      int unit_end = pos;
+      while (unit_end + 1 < n && s.tokens[unit_end + 1].unit == s.tokens[pos].unit) {
+        ++unit_end;
+      }
+      std::string typed;  // typed reading
+      size_t typed_kana = 0;
+      bool picked = false;
+      commands::Output out;
+      for (int k = pos; k <= unit_end && !picked; ++k) {
+        const Token& t = s.tokens[k];
+        for (size_t gi = 0; gi < t.groups.size() && !picked; ++gi) {
+          const Group& g = t.groups[gi];
+          if (skip_kana_ > 0) {
+            skip_kana_ -= static_cast<int>(Chars(g.kana));
+            continue;
+          }
+          for (const char c : g.romaji) {
+            out = SendChar(c);
+            stats_.used_keys += 1;
+          }
+          typed += g.kana;
+          typed_kana = Chars(typed);
+          if (!CompletesKana(g)) continue;
+          const std::string remaining = RemainingReading(s, pos);
+          if (Chars(remaining) <= typed_kana) continue;
+          ++stats_.observations;
+          // Gray text.
+          const std::string gray = out.inline_completion();
+          bool gray_ok = false;
+          if (!gray.empty()) {
+            ++stats_.gray_shown;
+            gray_ok = absl::StartsWith(remaining, typed + gray);
+            if (gray_ok) ++stats_.gray_correct;
+          }
+          // Suggestions.
+          int first_rank = -1;
+          const std::vector<Cand> cands = SuggestCands(out);
+          const auto [rank, end] = Match(cands, s, pos, typed_kana, &first_rank);
+          Observe(static_cast<int>(typed_kana), first_rank);
+          if (absl::GetFlag(FLAGS_verbose)) {
+            std::string list;
+            for (const Cand& c : cands) list += c.value + "|";
+            std::cerr << "TY typed=" << typed << " gray=" << gray
+                      << (gray_ok ? "(ok)" : "") << " cands=" << list
+                      << " rank=" << first_rank << "\n";
+          }
+          if (!take) continue;
+          if (rank >= 0) {
+            commands::Output o = SendSessionCommand(
+                commands::SessionCommand::SUBMIT_CANDIDATE, cands[rank].id);
+            if (o.has_result()) {
+              stats_.used_keys += rank + 2;  // move + Enter
+              ++stats_.picks_suggest;
+              Committed(s, pos, end);
+              last_output_ = o;
+              pos = end + 1;
+              picked = true;
+              break;
+            }
+          }
+          if (gray_ok && AlignsWithGroups(s, k, gi, Chars(gray))) {
+            commands::Output o = SendSpecial(commands::KeyEvent::ENTER);
+            if (!o.has_result()) {
+              stats_.used_keys += 1;
+              ++stats_.gray_accepts;
+              typed += gray;
+              typed_kana = Chars(typed);
+              skip_kana_ = static_cast<int>(Chars(gray));
+              out = o;
+              // The gray text may reach into the next units.
+              int covered = 0;
+              std::string r;
+              for (int j = pos; j < n; ++j) {
+                r += s.tokens[j].reading;
+                if (Chars(r) >= typed_kana) {
+                  covered = j;
+                  break;
+                }
+              }
+              unit_end = std::max(unit_end, covered);
+            }
+          }
+        }
+      }
+      skip_kana_ = 0;
+      if (picked) continue;
+      // 3) Commit the unit (what the user wanted; a wrong conversion is
+      // corrected from the candidate list when it is there).
+      std::string target;
+      for (int j = pos; j <= unit_end; ++j) target += s.tokens[j].surface;
+      ++stats_.conv_units;
+      if (PreeditValue(out) == target) {
+        ++stats_.conv_live_ok;
+        last_output_ = CommitNow();
+      } else {
+        commands::Command conv;
+        FillContext(&conv);
+        session_->Convert(&conv);
+        int id = -1;
+        if (conv.output().preedit().segment_size() == 1) {
+          for (const auto& w : conv.output().all_candidate_words().candidates()) {
+            if (w.value() == target) {
+              id = static_cast<int>(w.id());
+              break;
+            }
+          }
+        }
+        if (id >= 0) {
+          ++stats_.conv_found;
+         SendSessionCommand(commands::SessionCommand::SELECT_CANDIDATE, id);
+        }
+        last_output_ = CommitNow();
+      }
+      Committed(s, pos, unit_end);
+      pos = unit_end + 1;
+    }
+  }
+
+  // True when `kana` characters after group gi of token k end exactly on a
+  // group boundary (so the remaining romaji can be typed as usual).
+  bool AlignsWithGroups(const Sentence& s, int k, size_t gi, size_t kana) const {
+    size_t sum = 0;
+    size_t g = gi + 1;
+    for (int j = k; j < static_cast<int>(s.tokens.size()); ++j) {
+      for (; g < s.tokens[j].groups.size(); ++g) {
+        if (sum == kana) return true;
+        sum += Chars(s.tokens[j].groups[g].kana);
+        if (sum > kana) return false;
+      }
+      g = 0;
+    }
+    return sum == kana;
+  }
+
+  // Type the first unit, commit it, then take the first "next word"
+  // candidate 15 times.
+  void Chain(const Sentence& s) {
+    int unit_end = 0;
+    while (unit_end + 1 < static_cast<int>(s.tokens.size()) &&
+           s.tokens[unit_end + 1].unit == s.tokens[0].unit) {
+      ++unit_end;
+    }
+    commands::Output out;
+    std::string target;
+    for (int k = 0; k <= unit_end; ++k) {
+      target += s.tokens[k].surface;
+      for (const Group& g : s.tokens[k].groups) {
+        for (const char c : g.romaji) out = SendChar(c);
+      }
+    }
+    commands::Command conv;
+    FillContext(&conv);
+    session_->Convert(&conv);
+    for (const auto& w : conv.output().all_candidate_words().candidates()) {
+      if (w.value() == target) {
+       SendSessionCommand(commands::SessionCommand::SELECT_CANDIDATE,
+                       static_cast<int>(w.id()));
+        break;
+      }
+    }
+    out = CommitNow();
+    field_text_ += target;
+    ++stats_.chains;
+    std::string chain = target;
+    std::vector<std::string> taken;
+    for (int step = 0; step < 15; ++step) {
+      const std::vector<Cand> cands = SuggestCands(out);
+      if (cands.empty()) break;
+      const std::string value = cands[0].value;
+      // Checks: the same candidate twice in a chain (a loop), a candidate
+      // that is already in the last 300 characters, a one-character or
+      // particle-only candidate.
+      if (std::find(taken.begin(), taken.end(), value) != taken.end()) {
+        ++stats_.chain_repeats;
+      }
+      std::string recent = field_text_;
+      if (recent.find(value) != std::string::npos && Chars(value) >= 2) {
+        ++stats_.chain_recent;
+      }
+      if (Chars(value) <= 1) ++stats_.chain_short;
+      taken.push_back(value);
+      out = SendSessionCommand(commands::SessionCommand::SUBMIT_CANDIDATE,
+                           cands[0].id);
+      if (!out.has_result()) break;
+      field_text_ += out.result().value();
+      chain += "|" + out.result().value();
+      ++stats_.chain_steps;
+    }
+    if (stats_.chain_examples.size() < 12) {
+      stats_.chain_examples.push_back(chain);
+    }
+    // Leave the field as a new line for the next chain.
+    field_text_.clear();
+    last_output_.Clear();
+  }
+
+  std::string config_name_;
+  std::string pass_;
+  std::unique_ptr<SessionHandler> handler_;
+  std::unique_ptr<session::Session> session_;
+  std::string field_text_;
+  std::string app_;
+  commands::Output last_output_;
+  int skip_kana_ = 0;
+  Stats stats_;
+};
+
+std::string Pct(int64_t a, int64_t b) {
+  if (b == 0) return "-";
+  return absl::StrFormat("%.1f", 100.0 * static_cast<double>(a) /
+                                     static_cast<double>(b));
+}
+
+}  // namespace
+}  // namespace mozc
+
+int main(int argc, char** argv) {
+  mozc::InitMozc(argv[0], &argc, &argv);
+  const std::string profile = absl::GetFlag(FLAGS_profile);
+  if (!profile.empty()) {
+    // Ignore "already exists"; the run script makes a fresh directory.
+    mozc::FileUtil::CreateDirectory(profile).IgnoreError();
+    mozc::SystemUtil::SetUserProfileDirectory(profile);
+  }
+  const std::vector<mozc::Sentence> sentences =
+      mozc::LoadEvalSet(absl::GetFlag(FLAGS_eval_set));
+  if (sentences.empty()) {
+    std::cerr << "no sentences in " << absl::GetFlag(FLAGS_eval_set) << "\n";
+    return 1;
+  }
+  const std::string config = absl::GetFlag(FLAGS_config);
+  const std::string pass = absl::GetFlag(FLAGS_pass);
+  mozc::Evaluator evaluator(config, pass);
+  if (!evaluator.Init()) {
+    std::cerr << "engine init error\n";
+    return 1;
+  }
+  const auto t0 = mozc::SteadyClock::now();
+  evaluator.Run(sentences, absl::GetFlag(FLAGS_limit));
+  const double seconds =
+      std::chrono::duration<double>(mozc::SteadyClock::now() - t0).count();
+  const mozc::Stats& s = evaluator.stats();
+  const std::vector<double>& key = mozc::Latencies("key");
+  const std::vector<double>& cb = mozc::Latencies("callback");
+
+  std::string line = absl::StrCat("config=", config, " pass=", pass);
+  if (pass == "chain") {
+    absl::StrAppend(&line, " chains=", s.chains, " steps=", s.chain_steps,
+                    " repeats=", s.chain_repeats, " recent=", s.chain_recent,
+                    " single_char=", s.chain_short);
+  } else {
+    absl::StrAppend(
+        &line, " sentences=", s.sentences, " units=", s.units,
+        " baseline_keys=", s.baseline_keys, " used_keys=", s.used_keys,
+        " ksr=",
+        mozc::Pct(s.baseline_keys - s.used_keys, s.baseline_keys),
+        " picks_zq=", s.picks_zero_query, " picks_suggest=", s.picks_suggest,
+        " gray_accepts=", s.gray_accepts);
+    const char* names[] = {"zq", "p1", "p2", "p3", "p4"};
+    for (int i = 0; i < 5; ++i) {
+      absl::StrAppend(&line, " ", names[i], "_n=", s.prefix[i].n, " ",
+                      names[i], "_top1=", mozc::Pct(s.prefix[i].top1, s.prefix[i].n),
+                      " ", names[i],
+                      "_top3=", mozc::Pct(s.prefix[i].top3, s.prefix[i].n));
+    }
+    absl::StrAppend(
+        &line, " gray_shown=", s.gray_shown, " gray_correct=", s.gray_correct,
+        " gray_precision=", mozc::Pct(s.gray_correct, s.gray_shown),
+        " gray_coverage=", mozc::Pct(s.gray_shown, s.observations),
+        " conv_live_ok=", mozc::Pct(s.conv_live_ok, s.conv_units),
+        " conv_found=", mozc::Pct(s.conv_found, s.conv_units));
+  }
+  absl::StrAppend(
+      &line, " key_n=", key.size(),
+      " key_med_us=", absl::StrFormat("%.0f", mozc::Percentile(key, 0.5)),
+      " key_p95_us=", absl::StrFormat("%.0f", mozc::Percentile(key, 0.95)),
+      " cb_med_us=", absl::StrFormat("%.0f", mozc::Percentile(cb, 0.5)),
+      " cb_p95_us=", absl::StrFormat("%.0f", mozc::Percentile(cb, 0.95)),
+      " seconds=", absl::StrFormat("%.1f", seconds));
+  std::cout << "SAKIYOMI_EVAL " << line << std::endl;
+  for (const std::string& c : s.chain_examples) {
+    std::cout << "SAKIYOMI_CHAIN " << c << std::endl;
+  }
+  const std::string out = absl::GetFlag(FLAGS_out);
+  if (!out.empty()) {
+    std::ofstream f(out, std::ios::app);
+    f << line << "\n";
+    for (const std::string& c : s.chain_examples) f << "chain " << c << "\n";
+  }
+  return 0;
+}

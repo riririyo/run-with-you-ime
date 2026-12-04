@@ -1,0 +1,35 @@
+# sakiyomi evaluation harness (see sakiyomi_eval_main.cc and run_eval.sh).
+
+load(
+    "//:build_defs.bzl",
+    "mozc_cc_binary",
+)
+
+package(default_visibility = ["//visibility:private"])
+
+exports_files(["data/eval_set.tsv"])
+
+mozc_cc_binary(
+    name = "sakiyomi_eval",
+    srcs = ["sakiyomi_eval_main.cc"],
+    tags = ["noandroid"],
+    deps = [
+        "//base:file_util",
+        "//base:init_mozc",
+        "//base:system_util",
+        "//base:util",
+        "//composer:table",
+        "//config:config_handler",
+        "//data_manager/oss:oss_data_manager",
+        "//engine",
+        "//prediction:topic_memory",
+        "//protocol:candidate_window_cc_proto",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+        "//session",
+        "//session:session_handler",
+        "@com_google_absl//absl/flags:flag",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/strings:str_format",
+    ],
+)
