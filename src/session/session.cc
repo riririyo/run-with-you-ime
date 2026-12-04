@@ -9758,6 +9758,7 @@ bool Session::CommitInternal(commands::Command* command,
         just_committed_text_ = committed_output.result().value();
       }
     }
+    prediction::ContinuationDecoder::ClearChain();
     Suggest(command->input());
   }
 
@@ -9845,6 +9846,7 @@ void Session::RememberJustCommittedFromConverter() {
   context_->converter().FillOutput(context_->composer(), &committed_output);
   if (committed_output.has_result()) {
     just_committed_text_ = committed_output.result().value();
+    prediction::ContinuationDecoder::TakeChain(just_committed_text_);
   }
 }
 
@@ -10073,6 +10075,7 @@ void Session::CommitStringDirectly(absl::string_view key,
     // the client's preceding text was read before this key, so tell the
     // suggestion what was just committed.
     just_committed_text_.assign(preedit.data(), preedit.size());
+    prediction::ContinuationDecoder::ClearChain();
     Suggest(command->input());
   }
 

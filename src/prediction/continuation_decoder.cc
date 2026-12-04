@@ -285,17 +285,14 @@ bool ContinuationDecoder::InChain(absl::string_view word) {
 }
 
 // static
-void ContinuationDecoder::NoteChain(absl::string_view committed,
-                                    int64_t now) {
+void ContinuationDecoder::TakeChain(absl::string_view committed) {
+  if (committed.empty()) return;
+  const int64_t now = NowSeconds();
   ChainState& c = Chain();
   if (!c.words.empty() && now - c.last > kChainSeconds) c.words.clear();
-  if (!committed.empty() && ContinuationUser::WasShownRecently(committed)) {
-    c.words.emplace_back(committed);
-    if (c.words.size() > 32) c.words.erase(c.words.begin());
-    c.last = now;
-  } else {
-    c.words.clear();
-  }
+  c.words.emplace_back(committed);
+  if (c.words.size() > 32) c.words.erase(c.words.begin());
+  c.last = now;
 }
 
 // static
@@ -596,11 +593,6 @@ void ContinuationDecoder::RecordCommit(
     NoteRecorded(all);
   }
   const int64_t now = NowSeconds();
-  {
-    std::string all;
-    for (const Result& r : committed) absl::StrAppend(&all, r.value);
-    NoteChain(all, now);
-  }
   const std::string app =
       AppTone::NormalizeExeName(request.context().application_exe_name());
   // Nothing is learned or remembered here. What was offered is forgotten, so

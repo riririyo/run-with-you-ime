@@ -112,7 +112,9 @@ class ContinuationDecoder {
   // all taken from the offered list; with a word, true when it was one of them.
   static bool InChain();
   static bool InChain(absl::string_view word);
-  static void NoteChain(absl::string_view committed, int64_t now);
+  // The session took `committed` from the offered list (extends the chain);
+  // any other commit calls ClearChain().
+  static void TakeChain(absl::string_view committed);
   static void ClearChain();
 
   // True for words that are too short to be offered alone: one character, or
