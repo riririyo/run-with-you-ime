@@ -41,6 +41,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "base/const.h"
 #include "base/coordinates.h"
@@ -117,7 +118,7 @@ class CandidateWindow : public ATL::CWindowImpl<CandidateWindow, ATL::CWindow,
   void OnMouseWheel(int wheel_delta);
   void OnRButtonUp(CPoint point);
   void DismissPinPopup();
-  void OnPinPopupSelected(HWND popup);
+  void OnPinPopupSelected(HWND popup, int row);
   void OnPinPopupDismissed(HWND popup);
   void OnMouseMove(UINT nFlags, CPoint point);
   void OnPaint(HDC dc);
@@ -268,8 +269,10 @@ class CandidateWindow : public ATL::CWindowImpl<CandidateWindow, ATL::CWindow,
     OnRButtonUp(CPoint(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)));
     return 0;
   }
-  inline LRESULT OnPinPopupSelectMessage(UINT, WPARAM, LPARAM lparam, BOOL&) {
-    OnPinPopupSelected(reinterpret_cast<HWND>(lparam));
+  inline LRESULT OnPinPopupSelectMessage(UINT, WPARAM wparam, LPARAM lparam,
+                                         BOOL&) {
+    OnPinPopupSelected(reinterpret_cast<HWND>(lparam),
+                       static_cast<int>(wparam));
     return 0;
   }
   inline LRESULT OnPinPopupDismissMessage(UINT, WPARAM, LPARAM lparam, BOOL&) {
@@ -309,7 +312,12 @@ class CandidateWindow : public ATL::CWindowImpl<CandidateWindow, ATL::CWindow,
     std::string reading;
     std::string value;
     bool pinned = false;
+    // Menu rows, in order: true = the pin / unpin row, false = suppress.
+    std::vector<bool> row_is_pin;
   };
+  // sakiyomi: widest candidate (+ description) text of this composition.
+  int stable_text_width_ = 0;
+  ULONGLONG last_layout_tick_ = 0;
   std::optional<PinMenuSelection> pin_menu_selection_;
   std::unique_ptr<PinPopupWindow> pin_popup_window_;
 

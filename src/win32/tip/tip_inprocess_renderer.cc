@@ -33,7 +33,8 @@ class InProcessRendererSendCommand final
                    commands::Output* output) override {
     if (command.type() != commands::SessionCommand::SELECT_CANDIDATE &&
         command.type() != commands::SessionCommand::HIGHLIGHT_CANDIDATE &&
-        command.type() != commands::SessionCommand::SUBMIT_CANDIDATE) {
+        command.type() != commands::SessionCommand::SUBMIT_CANDIDATE &&
+        command.type() != commands::SessionCommand::SUPPRESS_CANDIDATE) {
       return false;
     }
 

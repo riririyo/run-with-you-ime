@@ -68,6 +68,9 @@ class ContinuationUser {
 
   // ---- suppression list (continuation_suppress.tsv) ----
   static bool IsSuppressed(absl::string_view word);
+  // sakiyomi: vulgar words are never offered unasked (next-word list, gray
+  // text). They stay available to everyone who types the reading.
+  static bool IsVulgar(absl::string_view word);
   // Replaces the list. One word per line, '#' starts a comment.
   static size_t SetSuppressData(absl::string_view tsv);
   static std::string SuppressData();

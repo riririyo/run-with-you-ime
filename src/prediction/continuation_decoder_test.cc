@@ -1144,3 +1144,21 @@ TEST_F(ContinuationDecoderTest, NothingIsLearnedInIncognitoOrPrivateFields) {
 
 }  // namespace
 }  // namespace mozc::prediction
+
+namespace mozc {
+namespace prediction {
+namespace {
+
+// Vulgar words are never offered unasked (next-word list, gray text).
+TEST(ContinuationVulgarTest, DetectsVulgarWordsOnly) {
+  EXPECT_TRUE(ContinuationUser::IsVulgar("まんこ"));
+  EXPECT_TRUE(ContinuationUser::IsVulgar("マンコ"));
+  EXPECT_TRUE(ContinuationUser::IsVulgar("ちんこ"));
+  EXPECT_TRUE(ContinuationUser::IsVulgar("うんち"));
+  EXPECT_FALSE(ContinuationUser::IsVulgar("万光寺"));
+  EXPECT_FALSE(ContinuationUser::IsVulgar("今日はいい天気"));
+}
+
+}  // namespace
+}  // namespace prediction
+}  // namespace mozc

@@ -182,6 +182,7 @@ struct Counter {
   int64_t n = 0;
   int64_t top1 = 0;
   int64_t top3 = 0;
+  int64_t top5 = 0;
 };
 
 struct Stats {
@@ -208,6 +209,7 @@ struct Stats {
   int chain_recent = 0;
   int chain_short = 0;
   std::vector<std::string> chain_examples;
+  std::vector<std::string> word_lines;
 };
 
 std::string PreeditValue(const commands::Output& output) {
@@ -255,6 +257,9 @@ class Evaluator {
     // configuration; nothing else of Zenz is touched.
     config.set_use_live_conversion(true);
     config.set_use_zenz_live_correction(false);
+    // "all_s5": the same as "all" with five suggestions (the Windows default).
+    shown_ = config_name_ == "all_s5" ? 5 : 3;
+    config.set_suggestions_size(shown_);
     const bool on = config_name_ != "off";
     if (config_name_ == "all_ai") {
       // The small model through a local llama-server, asked inline (the
@@ -309,6 +314,10 @@ class Evaluator {
         prediction::TopicMemory::Global().Clear();
       }
       app_ = s.app;
+      if (pass_ == "words") {
+        Words();
+        return;
+      }
       if (pass_ == "chain") {
         if (s.tokens.empty() || &s != &FirstOfConversation(sentences, s)) {
           continue;
@@ -423,7 +432,7 @@ class Evaluator {
     *first_rank = -1;
     int best_rank = -1;
     int best_end = -1;
-    for (int r = 0; r < static_cast<int>(cands.size()) && r < 3; ++r) {
+    for (int r = 0; r < static_cast<int>(cands.size()) && r < shown_; ++r) {
       std::string surface;
       std::string reading;
       for (int j = pos; j < static_cast<int>(s.tokens.size()); ++j) {
@@ -450,6 +459,7 @@ class Evaluator {
     ++c.n;
     if (first_rank == 0) ++c.top1;
     if (first_rank >= 0 && first_rank < 3) ++c.top3;
+    if (first_rank >= 0 && first_rank < 5) ++c.top5;
   }
 
   std::string RemainingReading(const Sentence& s, int pos) const {
@@ -635,6 +645,56 @@ class Evaluator {
     return sum == kana;
   }
 
+  // Vulgar / slang words must convert to their usual form when the whole
+  // reading is typed, and must not pop up before that.
+  void Words() {
+    struct W {
+      const char* romaji;
+      const char* hira;
+      const char* kata;
+    };
+    const W words[] = {
+        {"manko", "まんこ", "マンコ"},     {"omanko", "おまんこ", "オマンコ"},
+        {"chinko", "ちんこ", "チンコ"},    {"unko", "うんこ", "ウンコ"},
+        {"unchi", "うんち", "ウンチ"},     {"chinpo", "ちんぽ", "チンポ"},
+        {"ochinchin", "おちんちん", "オチンチン"},
+    };
+    for (const W& w : words) {
+      std::string early;
+      commands::Output out;
+      const std::string romaji = w.romaji;
+      for (size_t i = 0; i < romaji.size(); ++i) {
+        out = SendChar(romaji[i]);
+        if (i + 1 == romaji.size()) break;
+        std::string shown = PreeditValue(out);
+        for (const Cand& c : SuggestCands(out)) shown += "|" + c.value;
+        if (shown.find(w.hira) != std::string::npos ||
+            shown.find(w.kata) != std::string::npos) {
+          early = shown;
+        }
+      }
+      const std::string live = PreeditValue(out);
+      commands::Command conv;
+      FillContext(&conv);
+      session_->Convert(&conv);
+      std::string first;
+      for (const auto& c : conv.output().all_candidate_words().candidates()) {
+        first = c.value();
+        break;
+      }
+      const auto ok = [&](const std::string& v) {
+        return v == w.hira || v == w.kata;
+      };
+      const bool pass = ok(live) && ok(first) && early.empty();
+      stats_.word_lines.push_back(
+          absl::StrCat(w.hira, " live=", live, " convert=", first,
+                       " early_popup=", early.empty() ? "no" : early,
+                       " ok=", pass ? 1 : 0));
+      SendSpecial(commands::KeyEvent::ESCAPE);
+      SendSpecial(commands::KeyEvent::ESCAPE);
+    }
+  }
+
   // Type the first unit, commit it, then take the first "next word"
   // candidate 15 times.
   void Chain(const Sentence& s) {
@@ -697,6 +757,7 @@ class Evaluator {
     last_output_.Clear();
   }
 
+  int shown_ = 3;
   std::string config_name_;
   std::string pass_;
   std::unique_ptr<SessionHandler> handler_;
@@ -764,7 +825,9 @@ int main(int argc, char** argv) {
       absl::StrAppend(&line, " ", names[i], "_n=", s.prefix[i].n, " ",
                       names[i], "_top1=", mozc::Pct(s.prefix[i].top1, s.prefix[i].n),
                       " ", names[i],
-                      "_top3=", mozc::Pct(s.prefix[i].top3, s.prefix[i].n));
+                      "_top3=", mozc::Pct(s.prefix[i].top3, s.prefix[i].n), " ",
+                      names[i],
+                      "_top5=", mozc::Pct(s.prefix[i].top5, s.prefix[i].n));
     }
     absl::StrAppend(
         &line, " gray_shown=", s.gray_shown, " gray_correct=", s.gray_correct,
@@ -781,6 +844,9 @@ int main(int argc, char** argv) {
       " cb_p95_us=", absl::StrFormat("%.0f", mozc::Percentile(cb, 0.95)),
       " seconds=", absl::StrFormat("%.1f", seconds));
   std::cout << "SAKIYOMI_EVAL " << line << std::endl;
+  for (const std::string& c : s.word_lines) {
+    std::cout << "SAKIYOMI_WORD " << c << std::endl;
+  }
   for (const std::string& c : s.chain_examples) {
     std::cout << "SAKIYOMI_CHAIN " << c << std::endl;
   }
@@ -789,6 +855,7 @@ int main(int argc, char** argv) {
     std::ofstream f(out, std::ios::app);
     f << line << "\n";
     for (const std::string& c : s.chain_examples) f << "chain " << c << "\n";
+    for (const std::string& c : s.word_lines) f << "word " << c << "\n";
   }
   return 0;
 }

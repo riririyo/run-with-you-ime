@@ -41,6 +41,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <vector>
 #include <utility>
 
 #include "absl/log/check.h"
@@ -355,16 +356,18 @@ class PinPopupWindow final
     }
   }
 
-  bool Open(HWND owner, const POINT& at, std::wstring label) {
+  bool Open(HWND owner, const POINT& at, std::vector<std::wstring> labels) {
     owner_ = owner;
-    label_ = std::move(label);
+    labels_ = std::move(labels);
+    if (labels_.empty()) return false;
     if (owner == nullptr || !::IsWindow(owner)) return false;
 
     dpi_ = ::GetDpiForWindow(owner);
     if (dpi_ == 0) dpi_ = 96;
     const auto dip = [this](int v) { return ::MulDiv(v, dpi_, 96); };
     int width = dip(158);
-    const int height = dip(38);
+    row_height_ = dip(38);
+    const int height = row_height_ * static_cast<int>(labels_.size());
 
     if (HDC dc = ::GetDC(nullptr)) {
       HFONT font = ::CreateFontW(-dip(13), 0, 0, 0, FW_NORMAL, FALSE, FALSE,
@@ -374,11 +377,13 @@ class PinPopupWindow final
       HGDIOBJ old_font = ::SelectObject(
           dc, font != nullptr ? static_cast<HGDIOBJ>(font)
                               : ::GetStockObject(DEFAULT_GUI_FONT));
-      SIZE text_size = {};
-      if (::GetTextExtentPoint32W(dc, label_.c_str(),
-                                  static_cast<int>(label_.size()),
-                                  &text_size)) {
-        width = std::max(width, static_cast<int>(text_size.cx) + dip(64));
+      for (const std::wstring& label : labels_) {
+        SIZE text_size = {};
+        if (::GetTextExtentPoint32W(dc, label.c_str(),
+                                    static_cast<int>(label.size()),
+                                    &text_size)) {
+          width = std::max(width, static_cast<int>(text_size.cx) + dip(48));
+        }
       }
       ::SelectObject(dc, old_font);
       if (font != nullptr) ::DeleteObject(font);
@@ -421,9 +426,16 @@ class PinPopupWindow final
     return MA_NOACTIVATE;
   }
 
-  LRESULT OnMouseMove(UINT, WPARAM, LPARAM, BOOL&) {
-    if (!hovered_) {
-      hovered_ = true;
+  int RowAt(int y) const {
+    if (row_height_ <= 0 || y < 0) return -1;
+    const int row = y / row_height_;
+    return row < static_cast<int>(labels_.size()) ? row : -1;
+  }
+
+  LRESULT OnMouseMove(UINT, WPARAM, LPARAM lp, BOOL&) {
+    const int row = RowAt(GET_Y_LPARAM(lp));
+    if (hovered_row_ != row) {
+      hovered_row_ = row;
       ::InvalidateRect(m_hWnd, nullptr, FALSE);
     }
     TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, m_hWnd, 0};
@@ -432,7 +444,7 @@ class PinPopupWindow final
   }
 
   LRESULT OnMouseLeave(UINT, WPARAM, LPARAM, BOOL&) {
-    hovered_ = false;
+    hovered_row_ = -1;
     ::InvalidateRect(m_hWnd, nullptr, FALSE);
     return 0;
   }
@@ -443,8 +455,12 @@ class PinPopupWindow final
     const POINT point = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
     RECT rect = {};
     if (::GetClientRect(m_hWnd, &rect) && ::PtInRect(&rect, point)) {
-      ::PostMessageW(owner_, kPinPopupSelectedMessage, 0,
-                     reinterpret_cast<LPARAM>(m_hWnd));
+      const int row = RowAt(point.y);
+      if (row >= 0) {
+        ::PostMessageW(owner_, kPinPopupSelectedMessage,
+                       static_cast<WPARAM>(row),
+                       reinterpret_cast<LPARAM>(m_hWnd));
+      }
     }
     return 0;
   }
@@ -462,12 +478,11 @@ class PinPopupWindow final
       return static_cast<BYTE>((91 * static_cast<int>(a) +
                                 9 * static_cast<int>(b)) / 100);
     };
-    const COLORREF fill = hovered_
-        ? RGB(mix(GetRValue(base), GetRValue(selection)),
-              mix(GetGValue(base), GetGValue(selection)),
-              mix(GetBValue(base), GetBValue(selection)))
-        : base;
-    HBRUSH background = ::CreateSolidBrush(fill);
+    const COLORREF hover_fill =
+        RGB(mix(GetRValue(base), GetRValue(selection)),
+            mix(GetGValue(base), GetGValue(selection)),
+            mix(GetBValue(base), GetBValue(selection)));
+    HBRUSH background = ::CreateSolidBrush(base);
     HPEN border = ::CreatePen(PS_SOLID, 1, ::GetSysColor(COLOR_3DSHADOW));
     HGDIOBJ old_brush = ::SelectObject(dc, background);
     HGDIOBJ old_pen = ::SelectObject(dc, border);
@@ -478,24 +493,6 @@ class PinPopupWindow final
     ::DeleteObject(border);
 
     const COLORREF text_color = ::GetSysColor(COLOR_WINDOWTEXT);
-    HPEN icon_pen = ::CreatePen(PS_SOLID, std::max(1, Dip(1)), text_color);
-    HGDIOBJ previous_pen = ::SelectObject(dc, icon_pen);
-    const int x = Dip(20);
-    const int y = (rect.bottom - rect.top) / 2;
-    // Draw a compact, monochrome pushpin icon; never depend on emoji fonts.
-    ::MoveToEx(dc, x - Dip(5), y - Dip(7), nullptr);
-    ::LineTo(dc, x + Dip(5), y - Dip(7));
-    ::MoveToEx(dc, x - Dip(3), y - Dip(7), nullptr);
-    ::LineTo(dc, x - Dip(3), y - Dip(1));
-    ::LineTo(dc, x + Dip(3), y - Dip(1));
-    ::LineTo(dc, x + Dip(3), y - Dip(7));
-    ::MoveToEx(dc, x - Dip(6), y + Dip(1), nullptr);
-    ::LineTo(dc, x + Dip(6), y + Dip(1));
-    ::MoveToEx(dc, x, y + Dip(1), nullptr);
-    ::LineTo(dc, x, y + Dip(9));
-    ::SelectObject(dc, previous_pen);
-    ::DeleteObject(icon_pen);
-
     HFONT font = ::CreateFontW(-Dip(13), 0, 0, 0, FW_NORMAL, FALSE, FALSE,
                               FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                               CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
@@ -505,10 +502,21 @@ class PinPopupWindow final
                             : ::GetStockObject(DEFAULT_GUI_FONT));
     ::SetBkMode(dc, TRANSPARENT);
     ::SetTextColor(dc, text_color);
-    RECT label_rect = {Dip(40), 0, rect.right - Dip(12), rect.bottom};
-    ::DrawTextW(dc, label_.c_str(), static_cast<int>(label_.size()),
-                &label_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE |
-                                 DT_END_ELLIPSIS | DT_NOPREFIX);
+    for (size_t i = 0; i < labels_.size(); ++i) {
+      const int top = static_cast<int>(i) * row_height_;
+      if (static_cast<int>(i) == hovered_row_) {
+        HBRUSH hover = ::CreateSolidBrush(hover_fill);
+        RECT row_rect = {Dip(3), top + Dip(3), rect.right - Dip(3),
+                         top + row_height_ - Dip(3)};
+        ::FillRect(dc, &row_rect, hover);
+        ::DeleteObject(hover);
+      }
+      RECT label_rect = {Dip(18), top, rect.right - Dip(12),
+                         top + row_height_};
+      ::DrawTextW(dc, labels_[i].c_str(), static_cast<int>(labels_[i].size()),
+                  &label_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE |
+                                   DT_END_ELLIPSIS | DT_NOPREFIX);
+    }
     ::SelectObject(dc, old_font);
     if (font != nullptr) ::DeleteObject(font);
     ::EndPaint(m_hWnd, &paint);
@@ -534,9 +542,10 @@ class PinPopupWindow final
   }
 
   HWND owner_ = nullptr;
-  std::wstring label_;
+  std::vector<std::wstring> labels_;
   UINT dpi_ = 96;
-  bool hovered_ = false;
+  int row_height_ = 0;
+  int hovered_row_ = -1;
 };
 
 CandidateWindow::CandidateWindow()
@@ -949,7 +958,7 @@ void CandidateWindow::OnPinPopupDismissed(HWND popup) {
   }
 }
 
-void CandidateWindow::OnPinPopupSelected(HWND popup) {
+void CandidateWindow::OnPinPopupSelected(HWND popup, int row) {
   if (pin_popup_window_ == nullptr ||
       popup != pin_popup_window_->m_hWnd ||
       !pin_menu_selection_.has_value()) {
@@ -957,19 +966,22 @@ void CandidateWindow::OnPinPopupSelected(HWND popup) {
   }
   const PinMenuSelection selection = *pin_menu_selection_;
   DismissPinPopup();
+  if (row < 0 || row >= static_cast<int>(selection.row_is_pin.size())) return;
+  const bool is_pin_row = selection.row_is_pin[row];
 
   // Reject delayed clicks after renderer updates or candidate-ID reuse.
-  if (send_command_interface_ == nullptr ||
-      candidate_window_->category() != commands::CONVERSION ||
-      candidate_window_->pin_reading() != selection.reading) {
+  if (send_command_interface_ == nullptr) return;
+  if (is_pin_row && (candidate_window_->category() != commands::CONVERSION ||
+                     candidate_window_->pin_reading() != selection.reading)) {
     return;
   }
   bool visible = false;
   for (const auto& candidate : candidate_window_->candidate()) {
     if (candidate.has_id() && candidate.id() == selection.id &&
         candidate.value() == selection.value &&
-        candidate.pinned() == selection.pinned &&
-        (selection.pinned || candidate.pin_eligible())) {
+        (!is_pin_row ||
+         (candidate.pinned() == selection.pinned &&
+          (selection.pinned || candidate.pin_eligible())))) {
       visible = true;
       break;
     }
@@ -977,12 +989,17 @@ void CandidateWindow::OnPinPopupSelected(HWND popup) {
   if (!visible) return;
 
   commands::SessionCommand command;
-  command.set_type(selection.pinned
-                       ? commands::SessionCommand::UNPIN_CANDIDATE
-                       : commands::SessionCommand::PIN_CANDIDATE);
-  command.set_id(selection.id);
-  command.set_text(selection.value);
-  command.set_pin_reading(selection.reading);
+  if (is_pin_row) {
+    command.set_type(selection.pinned
+                         ? commands::SessionCommand::UNPIN_CANDIDATE
+                         : commands::SessionCommand::PIN_CANDIDATE);
+    command.set_id(selection.id);
+    command.set_text(selection.value);
+    command.set_pin_reading(selection.reading);
+  } else {
+    command.set_type(commands::SessionCommand::SUPPRESS_CANDIDATE);
+    command.set_id(selection.id);
+  }
   commands::Output output;
   const bool success = send_command_interface_->SendCommand(command, &output);
   // This bridge queues a Windows message; the Output is not a synchronous
@@ -995,36 +1012,41 @@ void CandidateWindow::OnPinPopupSelected(HWND popup) {
 void CandidateWindow::OnRButtonUp(CPoint point) {
   // Close an older popup before accepting another click.
   DismissPinPopup();
-  if (send_command_interface_ == nullptr ||
-      candidate_window_->category() != commands::CONVERSION ||
-      candidate_window_->pin_reading().empty()) {
+  if (send_command_interface_ == nullptr || candidate_window_ == nullptr) {
     return;
   }
+  const bool pin_capable =
+      candidate_window_->category() == commands::CONVERSION &&
+      !candidate_window_->pin_reading().empty();
 
-  for (size_t i = 0; i < candidate_window_->candidate_size(); ++i) {
+  for (int i = 0; i < candidate_window_->candidate_size(); ++i) {
     const auto& candidate = candidate_window_->candidate(i);
     if (!candidate.has_id() || candidate.value().empty() ||
-        (!candidate.pinned() && !candidate.pin_eligible()) ||
         !ToCRect(GetCandidateRect(i)).PtInRect(point)) {
       continue;
     }
 
-    const PinMenuSelection selection = {
+    PinMenuSelection selection = {
         .id = candidate.id(),
         .reading = candidate_window_->pin_reading(),
         .value = candidate.value(),
         .pinned = candidate.pinned(),
     };
+    std::vector<std::wstring> labels;
+    if (pin_capable && (candidate.pinned() || candidate.pin_eligible())) {
+      labels.push_back(selection.pinned ? L"固定を解除" : L"先頭に固定");
+      selection.row_is_pin.push_back(true);
+    }
+    labels.push_back(L"この候補を出さない");
+    selection.row_is_pin.push_back(false);
     CPoint screen_point = point;
     ClientToScreen(&screen_point);
     auto menu = std::make_unique<PinPopupWindow>();
     const POINT screen = {screen_point.x, screen_point.y};
-    if (!menu->Open(m_hWnd, screen, selection.pinned
-                                       ? L"固定を解除"
-                                       : L"先頭に固定")) {
+    if (!menu->Open(m_hWnd, screen, std::move(labels))) {
       return;
     }
-    pin_menu_selection_ = selection;
+    pin_menu_selection_ = std::move(selection);
     pin_popup_window_ = std::move(menu);
     return;
   }
@@ -1374,6 +1396,8 @@ void CandidateWindow::UpdateLayout(
   table_layout_->EnsureCellSize(COLUMN_GAP1, gap1_size);
 
   bool description_found = false;
+  int widest_candidate = 0;
+  int widest_description = 0;
 
   // calculate table size.
   for (size_t i = 0; i < candidate_window_->candidate_size(); ++i) {
@@ -1403,6 +1427,7 @@ void CandidateWindow::UpdateLayout(
       const Size rendering_size =
           text_renderer_->MeasureString(TextRenderer::FONTSET_CANDIDATE, text);
       table_layout_->EnsureCellSize(COLUMN_CANDIDATE, rendering_size);
+      widest_candidate = std::max(widest_candidate, rendering_size.width);
     }
 
     if (!description.empty()) {
@@ -1412,6 +1437,7 @@ void CandidateWindow::UpdateLayout(
       const Size rendering_size = text_renderer_->MeasureString(
           TextRenderer::FONTSET_DESCRIPTION, text);
       table_layout_->EnsureCellSize(COLUMN_DESCRIPTION, rendering_size);
+      widest_description = std::max(widest_description, rendering_size.width);
 
       description_found = true;
     }
@@ -1423,6 +1449,25 @@ void CandidateWindow::UpdateLayout(
   const Size gap2_size = text_renderer_->MeasureString(
       TextRenderer::FONTSET_CANDIDATE, gap2_string);
   table_layout_->EnsureCellSize(COLUMN_GAP2, gap2_size);
+
+  // sakiyomi: a stable window size. A fixed minimum width (8 full-width
+  // characters), and within one composition (updates less than 2 seconds
+  // apart) the width only grows, never shrinks, so that the window does not
+  // jump while the user types.
+  {
+    const ULONGLONG now = ::GetTickCount64();
+    if (last_layout_tick_ == 0 || now - last_layout_tick_ > 2000) {
+      stable_text_width_ = 0;
+    }
+    last_layout_tick_ = now;
+    const Size minimum_size = text_renderer_->MeasureString(
+        TextRenderer::FONTSET_CANDIDATE, L"ああああああああ");
+    stable_text_width_ = std::max(
+        {stable_text_width_, minimum_size.width,
+         widest_candidate + widest_description});
+    table_layout_->EnsureColumnsWidth(COLUMN_CANDIDATE, COLUMN_DESCRIPTION,
+                                      stable_text_width_);
+  }
 
   table_layout_->FreezeLayout();
 

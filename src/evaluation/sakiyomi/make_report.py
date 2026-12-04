@@ -10,6 +10,7 @@ NAMES = {
     "all": "all on (default)",
     "all_notopic": "all on, topic memory emptied before each sentence",
     "all_ai": "all on + small AI",
+    "all_s5": "all on, 5 suggestions",
 }
 
 
@@ -23,10 +24,14 @@ def ms(us):
 def main():
   rows = []
   chains = {}
+  words = []
   last_chain_config = None
   with open(sys.argv[1], encoding="utf-8") as f:
     for line in f:
       line = line.rstrip("\n")
+      if line.startswith("word "):
+        words.append(line[5:])
+        continue
       if line.startswith("chain "):
         chains.setdefault(last_chain_config, []).append(line[6:])
         continue
@@ -43,8 +48,9 @@ def main():
     out.append("Eval set: %s sentences, %s units, %s romaji keys.\n" %
                (r0.get("sentences"), r0.get("units"), r0.get("baseline_keys")))
     out.append("### Hit rate of the next words (observe pass, %)\n")
-    out.append("Top-1 / top-3: a correct candidate (exactly the next word(s), "
-               "ending on a word boundary) among the first 1 / 3. "
+    out.append("Top-1 / top-3 / top-5: a correct candidate (exactly the next "
+               "word(s), ending on a word boundary) among the first 1 / 3 / 5 "
+               "shown (3 shown, 5 in the \"5 suggestions\" row). "
                "\"after commit\" = nothing typed yet (zero query); "
                "\"N kana\" = after N typed kana of the unit.\n")
     out.append("| configuration | after commit | 1 kana | 2 kana | 3 kana | "
@@ -54,7 +60,8 @@ def main():
     for r in obs:
       cells = []
       for p in ("zq", "p1", "p2", "p3", "p4"):
-        cells.append("%s / %s" % (r.get(p + "_top1"), r.get(p + "_top3")))
+        cells.append("%s / %s / %s" % (r.get(p + "_top1"), r.get(p + "_top3"),
+                                       r.get(p + "_top5")))
       out.append("| %s | %s | %s (%s%% of kana) | %s%% | %s | %s |" % (
           NAMES.get(r["config"], r["config"]), " | ".join(cells),
           r.get("gray_shown"), r.get("gray_coverage"),
@@ -98,6 +105,16 @@ def main():
       for e in examples[:6]:
         out.append("- " + e)
       out.append("")
+  if words:
+    bad = [w for w in words if not w.endswith("ok=1")]
+    out.append("### Vulgar / slang words (typed in full, nothing before)\n")
+    out.append("Each word is typed as romaji: live conversion and the first "
+               "conversion candidate must be the kana form, and no popup "
+               "(next word, suggestion, gray text) may show it before the "
+               "last key. %d of %d ok.\n" % (len(words) - len(bad), len(words)))
+    for w in words:
+      out.append("- " + w)
+    out.append("")
   print("\n".join(out))
 
 

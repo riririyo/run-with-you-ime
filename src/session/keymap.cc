@@ -696,6 +696,18 @@ void KeyMapManager::InitCommandData() {
                                 PrecompositionState::COMMIT_SUGGESTION_2);
   RegisterPrecompositionCommand("CommitSuggestion3",
                                 PrecompositionState::COMMIT_SUGGESTION_3);
+  RegisterPrecompositionCommand("CommitSuggestion4",
+                                PrecompositionState::COMMIT_SUGGESTION_4);
+  RegisterPrecompositionCommand("CommitSuggestion5",
+                                PrecompositionState::COMMIT_SUGGESTION_5);
+  RegisterPrecompositionCommand("CommitSuggestion6",
+                                PrecompositionState::COMMIT_SUGGESTION_6);
+  RegisterPrecompositionCommand("CommitSuggestion7",
+                                PrecompositionState::COMMIT_SUGGESTION_7);
+  RegisterPrecompositionCommand("CommitSuggestion8",
+                                PrecompositionState::COMMIT_SUGGESTION_8);
+  RegisterPrecompositionCommand("CommitSuggestion9",
+                                PrecompositionState::COMMIT_SUGGESTION_9);
   RegisterPrecompositionCommand("ScrollSuggestionNext",
                                 PrecompositionState::SCROLL_SUGGESTION_NEXT);
   RegisterPrecompositionCommand("ScrollSuggestionPrev",

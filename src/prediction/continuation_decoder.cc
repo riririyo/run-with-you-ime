@@ -397,6 +397,7 @@ std::vector<std::pair<std::string, double>> ContinuationDecoder::Suggest(
     if (!anchor.empty() && anchor.find(word) != std::string::npos) continue;
     // Removed by the user ("never show again").
     if (ContinuationUser::IsSuppressed(word)) continue;
+    if (ContinuationUser::IsVulgar(word)) continue;
     // Too short to be worth a place on the list (tone endings are curated).
     if (!is_tone && IsTooShort(word)) continue;
     // Ignored again and again in this context.
@@ -417,8 +418,14 @@ std::vector<std::pair<std::string, double>> ContinuationDecoder::Suggest(
     return a.first < b.first;
   });
   // At most kMaxToneResults tone words, then the overall limit.
+  // The list length follows the "suggestions_size" setting (3 by default in
+  // the tests, 5 on Windows); topic-only lists are one shorter.
   size_t limit = anchor.empty() ? kMaxTopicOnlyResults : kMaxResults;
-  if (context.max_results > 0) limit = context.max_results;
+  if (context.max_results > 0) {
+    limit = anchor.empty() ? std::max<size_t>(kMaxTopicOnlyResults,
+                                              context.max_results - 1)
+                           : context.max_results;
+  }
   limit += context.offset;
   std::vector<std::pair<std::string, double>> limited;
   size_t tone_count = 0;
@@ -461,6 +468,8 @@ std::vector<Result> ContinuationDecoder::Decode(
   std::vector<Result> results;
   int wcost = kBaseWcost;
   ContinuationContext context = ContextOf(request.context());
+  context.max_results =
+      static_cast<size_t>(std::clamp<int>(request.config().suggestions_size(), 1, 9));
   const int64_t now = NowSeconds();
   std::string anchor;
   const auto words = Suggest(history, now, context, &anchor);

@@ -987,7 +987,8 @@ bool TipEditSession::OnRendererCallbackAsync(TipTextService* text_service,
     }
     case SessionCommand::HIGHLIGHT_CANDIDATE:
     case SessionCommand::SELECT_CANDIDATE:
-    case SessionCommand::SUBMIT_CANDIDATE: {
+    case SessionCommand::SUBMIT_CANDIDATE:
+    case SessionCommand::SUPPRESS_CANDIDATE: {
       const int32_t candidate_id = static_cast<int32_t>(lparam);
       TipPrivateContext* private_context =
           text_service->GetPrivateContext(context);
@@ -1003,6 +1004,25 @@ bool TipEditSession::OnRendererCallbackAsync(TipTextService* text_service,
       SessionCommand command;
       command.set_type(type);
       command.set_id(candidate_id);
+      if (type == SessionCommand::SUPPRESS_CANDIDATE) {
+        // Pass the value of the candidate that the user saw; the session
+        // refuses the command when it does not match.
+        const Output& snapshot = private_context->last_output();
+        if (!snapshot.has_candidate_window()) {
+          return false;
+        }
+        const std::string* value = nullptr;
+        for (const auto& candidate : snapshot.candidate_window().candidate()) {
+          if (candidate.has_id() && candidate.id() == candidate_id) {
+            value = &candidate.value();
+            break;
+          }
+        }
+        if (value == nullptr || value->empty()) {
+          return false;
+        }
+        command.set_text(*value);
+      }
       return OnSessionCommandAsync(text_service, context, command);
     }
     case SessionCommand::SCROLL_SUGGESTION_NEXT:

@@ -481,6 +481,10 @@ message SessionCommand {
     // right after a commit: the next / previous three words).
     SCROLL_SUGGESTION_NEXT = 34;
     SCROLL_SUGGESTION_PREV = 35;
+
+    // sakiyomi: right-click "この候補を出さない". id = candidate id, text = its
+    // value (checked against the shown candidate).
+    SUPPRESS_CANDIDATE = 36;
   }
   required CommandType type = 1;
 

@@ -2282,6 +2282,9 @@ bool Session::SendCommandImpl(commands::Command* command) {
     case commands::SessionCommand::HIGHLIGHT_CANDIDATE:
       result = HighlightCandidate(command);
       break;
+    case commands::SessionCommand::SUPPRESS_CANDIDATE:
+      result = SuppressCandidate(command);
+      break;
     case commands::SessionCommand::PIN_CANDIDATE:
       result = UpdatePinnedCandidate(command, true);
       break;
@@ -2955,6 +2958,18 @@ bool Session::ExecutePrecompositionCommand(
       return CommitSuggestionAt(1, command);
     case keymap::PrecompositionState::COMMIT_SUGGESTION_3:
       return CommitSuggestionAt(2, command);
+    case keymap::PrecompositionState::COMMIT_SUGGESTION_4:
+      return CommitSuggestionAt(3, command);
+    case keymap::PrecompositionState::COMMIT_SUGGESTION_5:
+      return CommitSuggestionAt(4, command);
+    case keymap::PrecompositionState::COMMIT_SUGGESTION_6:
+      return CommitSuggestionAt(5, command);
+    case keymap::PrecompositionState::COMMIT_SUGGESTION_7:
+      return CommitSuggestionAt(6, command);
+    case keymap::PrecompositionState::COMMIT_SUGGESTION_8:
+      return CommitSuggestionAt(7, command);
+    case keymap::PrecompositionState::COMMIT_SUGGESTION_9:
+      return CommitSuggestionAt(8, command);
     case keymap::PrecompositionState::SCROLL_SUGGESTION_NEXT:
       return ScrollZeroQuerySuggestion(true, command);
     case keymap::PrecompositionState::SCROLL_SUGGESTION_PREV:
@@ -9858,6 +9873,7 @@ bool Session::SuppressFirstSuggestion(commands::Command* command) {
   command->mutable_output()->set_consumed(true);
   Suggest(command->input());
   Output(command);
+  command->mutable_output()->set_notice("出さないようにしました：" + value);
   return true;
 }
 
@@ -11041,15 +11057,86 @@ bool Session::DeleteCandidateFromHistory(commands::Command* command) {
   return ConvertCancel(command);
 }
 
+namespace {
+// The value of the candidate with |id| (or the focused one) in the output
+// that the user currently sees; empty when there is none.
+std::string ShownCandidateValue(const commands::Output& shown,
+                                std::optional<int> id) {
+  if (!shown.has_candidate_window()) return "";
+  const commands::CandidateWindow& window = shown.candidate_window();
+  for (int i = 0; i < window.candidate_size(); ++i) {
+    const auto& c = window.candidate(i);
+    if (id.has_value() ? (c.has_id() && c.id() == *id)
+                       : (window.has_focused_index() &&
+                          static_cast<int>(window.focused_index()) == i)) {
+      return c.value();
+    }
+  }
+  return "";
+}
+}  // namespace
+
 bool Session::DeleteSelectedCandidate(commands::Command* command) {
   std::optional<int> id = std::nullopt;
   if (command->input().has_command() && command->input().command().has_id()) {
     id = command->input().command().id();
   }
+  commands::Output shown;
+  context_->converter().FillOutput(context_->composer(), &shown);
+  const std::string value = ShownCandidateValue(shown, id);
   if (!context_->mutable_converter()->DeleteOrSuppressCandidate(id)) {
     return DoNothing(command);
   }
-  return ConvertCancel(command);
+  const bool ok = ConvertCancel(command);
+  if (ok && !value.empty()) {
+    command->mutable_output()->set_notice("出さないようにしました：" + value);
+  }
+  return ok;
+}
+
+// sakiyomi: right-click "この候補を出さない". History items are deleted from
+// the history; default dictionary words get a suppression entry in the user
+// dictionary (visible in the word list as 抑制単語); next-word list words go
+// to the suppression list of the next-word predictor.
+bool Session::SuppressCandidate(commands::Command* command) {
+  if (!command->input().has_command() ||
+      !command->input().command().has_id() ||
+      !command->input().command().has_text()) {
+    return DoNothing(command);
+  }
+  const int id = command->input().command().id();
+  const std::string& text = command->input().command().text();
+  commands::Output shown;
+  context_->converter().FillOutput(context_->composer(), &shown);
+  if (ShownCandidateValue(shown, id) != text) {
+    return DoNothing(command);
+  }
+  const auto notice = [&](commands::Command* c) {
+    c->mutable_output()->set_notice("出さないようにしました：" + text);
+  };
+  if (context_->state() == ImeContext::PRECOMPOSITION) {
+    if (!context_->converter().CheckState(EngineConverterInterface::SUGGESTION) ||
+        !prediction::ContinuationUser::SuppressIfShown(text)) {
+      return DoNothing(command);
+    }
+    command->mutable_output()->set_consumed(true);
+    Suggest(command->input());
+    Output(command);
+    notice(command);
+    return true;
+  }
+  if (!context_->mutable_converter()->DeleteOrSuppressCandidate(id)) {
+    return DoNothing(command);
+  }
+  if (context_->state() == ImeContext::CONVERSION) {
+    if (!ConvertCancel(command)) return false;
+  } else {
+    command->mutable_output()->set_consumed(true);
+    Suggest(command->input());
+    Output(command);
+  }
+  notice(command);
+  return true;
 }
 
 bool Session::Convert(commands::Command* command) {

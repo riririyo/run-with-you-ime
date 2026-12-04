@@ -126,6 +126,8 @@ class Session {
 
   // Handles the keymap-level DeleteSelectedCandidate action.
   bool DeleteSelectedCandidate(mozc::commands::Command* command);
+  // sakiyomi: right-click "この候補を出さない" (and Ctrl+Delete).
+  bool SuppressCandidate(mozc::commands::Command* command);
 
   // Resets the composer and clear conversion segments.
   // History segments will not be cleared.

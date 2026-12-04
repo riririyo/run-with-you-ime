@@ -281,6 +281,37 @@ TEST_F(RunWithYouSessionTest, SuppressFirstSuggestionRemovesItForGood) {
   ContinuationUser::SetSuppressData("");
 }
 
+// Right-click "この候補を出さない" on the next-word list: the shown word is
+// suppressed, the list is refreshed without it and a notice is attached.
+TEST_F(RunWithYouSessionTest, SuppressCandidateByCommandRemovesIt) {
+  ContinuationUser::SetSuppressData("");
+  commands::Command command;
+  Type("sakka-", &command);
+  command.Clear();
+  ASSERT_TRUE(session_->ConvertToFullKatakana(&command));
+  command.Clear();
+  ASSERT_TRUE(session_->Commit(&command));
+  ASSERT_TRUE(command.output().has_candidate_window()) << Dump(command.output());
+  const auto& shown = command.output().candidate_window().candidate(0);
+  const std::string value = shown.value();
+  const int id = shown.id();
+  command.Clear();
+  command.mutable_input()->set_type(commands::Input::SEND_COMMAND);
+  command.mutable_input()->mutable_command()->set_type(
+      commands::SessionCommand::SUPPRESS_CANDIDATE);
+  command.mutable_input()->mutable_command()->set_id(id);
+  // A wrong value is refused.
+  command.mutable_input()->mutable_command()->set_text(value + "x");
+  session_->SendCommand(&command);
+  EXPECT_FALSE(ContinuationUser::IsSuppressed(value));
+  command.mutable_input()->mutable_command()->set_text(value);
+  ASSERT_TRUE(session_->SendCommand(&command));
+  EXPECT_TRUE(ContinuationUser::IsSuppressed(value));
+  EXPECT_FALSE(HasCandidate(command.output(), value)) << Dump(command.output());
+  EXPECT_NE(command.output().notice().find(value), std::string::npos);
+  ContinuationUser::SetSuppressData("");
+}
+
 // With the feature off nothing is offered after a commit.
 TEST_F(RunWithYouSessionTest, NothingWhenSwitchedOff) {
   commands::Request request;

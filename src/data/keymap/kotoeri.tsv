@@ -147,6 +147,12 @@ LiveConversion	Backspace	Backspace
 ZeroQuerySuggestion	Ctrl 1	CommitFirstSuggestion
 ZeroQuerySuggestion	Ctrl 2	CommitSuggestion2
 ZeroQuerySuggestion	Ctrl 3	CommitSuggestion3
+ZeroQuerySuggestion	Ctrl 4	CommitSuggestion4
+ZeroQuerySuggestion	Ctrl 5	CommitSuggestion5
+ZeroQuerySuggestion	Ctrl 6	CommitSuggestion6
+ZeroQuerySuggestion	Ctrl 7	CommitSuggestion7
+ZeroQuerySuggestion	Ctrl 8	CommitSuggestion8
+ZeroQuerySuggestion	Ctrl 9	CommitSuggestion9
 # Alt+Down / Alt+Up: show the next / previous three words (the mouse wheel does the same). Plain arrow keys go to the application.
 ZeroQuerySuggestion	Alt Down	ScrollSuggestionNext
 ZeroQuerySuggestion	Alt Up	ScrollSuggestionPrev

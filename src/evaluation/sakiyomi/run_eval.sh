@@ -12,7 +12,7 @@ BIN=${SAKIYOMI_EVAL_BIN:-bazel-bin/evaluation/sakiyomi/sakiyomi_eval}
 SET=evaluation/sakiyomi/data/eval_set.tsv
 REPORT=${1:-sakiyomi_eval_report.md}
 shift || true
-CONFIGS=${*:-off cont all all_notopic all_ai}
+CONFIGS=${*:-off cont all all_s5 all_notopic all_ai}
 RAW=$(mktemp)
 EXTRA=${SAKIYOMI_EVAL_EXTRA:-}
 SKIPPED=""
@@ -43,6 +43,10 @@ for c in $CONFIGS; do
     --out="$RAW" $EXTRA >/dev/null
   rm -rf "$prof"
 done
+prof=$(mktemp -d)
+"$BIN" --eval_set="$SET" --profile="$prof" --config=all --pass=words \
+  --out="$RAW" $EXTRA >/dev/null
+rm -rf "$prof"
 python3 -I evaluation/sakiyomi/make_report.py "$RAW" > "$REPORT"
 [ -n "$SKIPPED" ] && echo "Skipped: $SKIPPED" >> "$REPORT"
 cat "$REPORT"

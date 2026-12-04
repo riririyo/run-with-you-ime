@@ -227,6 +227,20 @@ void WriteFile(absl::string_view name, const std::string& data, Watch* watch) {
 // ---- suppression ----
 
 // static
+bool ContinuationUser::IsVulgar(absl::string_view word) {
+  static constexpr absl::string_view kVulgar[] = {
+      "まんこ", "マンコ", "ちんこ", "チンコ", "ちんぽ", "チンポ", "ちんぼ",
+      "うんこ", "ウンコ", "うんち", "ウンチ", "おっぱい", "オッパイ",
+      "ちんちん", "チンチン", "まんまん", "ファック", "セックス", "オナニー",
+      "万子", "萬子", "珍子", "漫湖", "金玉", "キンタマ", "乳首", "チクビ",
+  };
+  for (const absl::string_view v : kVulgar) {
+    if (word.find(v) != absl::string_view::npos) return true;
+  }
+  return false;
+}
+
+// static
 bool ContinuationUser::IsSuppressed(absl::string_view word) {
   State& s = S();
   std::lock_guard<std::mutex> lock(s.mutex);

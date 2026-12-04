@@ -165,8 +165,10 @@ void ExpectMozkeyProductDefaults(const Config& config) {
   EXPECT_EQ(config.preedit_target_underline_color(), 0xc1a5ab);
   EXPECT_TRUE(config.use_custom_zenz_live_correction_underline_color());
   EXPECT_EQ(config.zenz_live_correction_underline_color(), 0xc4dc6c);
-#endif  // _WIN32
+  EXPECT_EQ(config.suggestions_size(), 5);
+#else
   EXPECT_EQ(config.suggestions_size(), 3);
+#endif  // _WIN32
 }
 
 TEST_F(ConfigHandlerTest, DisplayRefreshIgnoresOnlyGeneratedMetadata) {

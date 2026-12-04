@@ -404,6 +404,11 @@ void ApplyMozkeyProductDefaults(Config* config) {
   }
 
 #ifdef _WIN32
+  // sakiyomi: five suggestions / next words by default (3 felt too few). The
+  // setting stays; an explicit stored choice (3, 9, ...) is kept.
+  if (!config->has_suggestions_size()) {
+    config->set_suggestions_size(5);
+  }
   // Pending-Roman presentation is a Windows TSF feature. Keep it disabled
   // by default so users opt in explicitly. Presence checks still preserve any
   // stored user choice, including an older explicit ON value.
