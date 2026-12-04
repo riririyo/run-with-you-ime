@@ -34,6 +34,7 @@
 #include <iterator>
 #include <memory>
 #include <utility>
+#include <string>
 #include <vector>
 
 #include "absl/algorithm/container.h"
@@ -238,6 +239,20 @@ std::vector<Result> Predictor::PredictForDesktop(
       user_history_results.resize(std::min<size_t>(
           user_history_results.size(),
           prediction_size - dictionary_results.size()));
+    }
+    // Run with you: never offer from the user history what is already in the
+    // text just written (a chain of taken candidates must not loop).
+    if (ContinuationDecoder::IsEnabled(request)) {
+      const std::string preceding = ContinuationDecoder::PrecedingTextOf(request);
+      const size_t kWindowBytes = 900;  // about 300 characters
+      const absl::string_view recent =
+          preceding.size() > kWindowBytes
+              ? absl::string_view(preceding).substr(preceding.size() -
+                                                    kWindowBytes)
+              : absl::string_view(preceding);
+      std::erase_if(user_history_results, [&](const Result& r) {
+        return !r.value.empty() && recent.find(r.value) != absl::string_view::npos;
+      });
     }
     std::vector<Result> results = std::move(dictionary_results);
     absl::c_move(user_history_results, std::back_inserter(results));

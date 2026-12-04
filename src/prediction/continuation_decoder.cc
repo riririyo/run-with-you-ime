@@ -90,6 +90,7 @@ constexpr size_t kContextWords = 6;
 constexpr double kToneUnit = 60.0;
 // A tone word typed within this many characters is not offered again.
 constexpr size_t kToneRepeatWindowChars = 20;
+constexpr size_t kLongToneChars = 5;
 constexpr int kBaseWcost = 700;
 constexpr int kWcostStep = 100;
 
@@ -334,7 +335,14 @@ std::vector<std::pair<std::string, double>> ContinuationDecoder::Suggest(
     const std::string tone_recent = LastChars(history, kToneRepeatWindowChars);
     for (const auto& [word, score] :
          AppTone::Words(context.tone, EndsSentence(history))) {
+      // Short endings (です, w) may come back soon; long phrases
+      // (よろしくお願いいたします) count against the whole repeat window, so
+      // a chain of taken candidates cannot cycle through three of them.
       if (tone_recent.find(word) != std::string::npos) continue;
+      if (Util::CharsLen(word) >= kLongToneChars &&
+          recent.find(word) != std::string::npos) {
+        continue;
+      }
       tone_scores[word] = score / kToneUnit;
       scores[word] += score / kToneUnit;
     }
