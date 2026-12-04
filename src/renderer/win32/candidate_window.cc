@@ -926,6 +926,17 @@ void CandidateWindow::OnLButtonUp(UINT nFlags, CPoint point) {
   HandleMouseEvent(nFlags, point, true);
 }
 
+void CandidateWindow::OnMouseWheel(int wheel_delta) {
+  if (wheel_delta == 0 || candidate_window_ == nullptr) return;
+  if (send_command_interface_ == nullptr) return;
+  commands::SessionCommand command;
+  command.set_type(wheel_delta < 0
+                       ? commands::SessionCommand::SCROLL_SUGGESTION_NEXT
+                       : commands::SessionCommand::SCROLL_SUGGESTION_PREV);
+  commands::Output output;
+  send_command_interface_->SendCommand(command, &output);
+}
+
 void CandidateWindow::DismissPinPopup() {
   pin_popup_window_.reset();
   pin_menu_selection_.reset();

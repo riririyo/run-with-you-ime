@@ -696,6 +696,10 @@ void KeyMapManager::InitCommandData() {
                                 PrecompositionState::COMMIT_SUGGESTION_2);
   RegisterPrecompositionCommand("CommitSuggestion3",
                                 PrecompositionState::COMMIT_SUGGESTION_3);
+  RegisterPrecompositionCommand("ScrollSuggestionNext",
+                                PrecompositionState::SCROLL_SUGGESTION_NEXT);
+  RegisterPrecompositionCommand("ScrollSuggestionPrev",
+                                PrecompositionState::SCROLL_SUGGESTION_PREV);
   RegisterPrecompositionCommand("SuppressFirstSuggestion",
                                 PrecompositionState::SUPPRESS_FIRST_SUGGESTION);
   RegisterPrecompositionCommand("PredictAndConvert",

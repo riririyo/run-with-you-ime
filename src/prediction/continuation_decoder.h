@@ -67,6 +67,8 @@ struct ContinuationContext {
   double min_score = 0.0;
   // 0 = the built-in limit.
   size_t max_results = 0;
+  // Skip this many of the best candidates (scrolling the list).
+  size_t offset = 0;
 };
 
 class ContinuationDecoder {

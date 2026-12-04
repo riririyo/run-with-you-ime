@@ -104,6 +104,8 @@ class RendererServerSendCommand : public client::SendCommandInterface {
     if ((command.type() != commands::SessionCommand::SELECT_CANDIDATE) &&
         (command.type() != commands::SessionCommand::HIGHLIGHT_CANDIDATE) &&
         (command.type() != commands::SessionCommand::SUBMIT_CANDIDATE) &&
+        (command.type() != commands::SessionCommand::SCROLL_SUGGESTION_NEXT) &&
+        (command.type() != commands::SessionCommand::SCROLL_SUGGESTION_PREV) &&
         !is_pin_command) {
       return false;
     }

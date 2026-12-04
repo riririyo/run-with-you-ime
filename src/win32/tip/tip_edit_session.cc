@@ -1005,6 +1005,16 @@ bool TipEditSession::OnRendererCallbackAsync(TipTextService* text_service,
       command.set_id(candidate_id);
       return OnSessionCommandAsync(text_service, context, command);
     }
+    case SessionCommand::SCROLL_SUGGESTION_NEXT:
+    case SessionCommand::SCROLL_SUGGESTION_PREV: {
+      // Run with you: mouse wheel over the candidate window.
+      if (text_service->GetPrivateContext(context) == nullptr) {
+        return false;
+      }
+      SessionCommand command;
+      command.set_type(type);
+      return OnSessionCommandAsync(text_service, context, command);
+    }
     default:
       return false;
   }

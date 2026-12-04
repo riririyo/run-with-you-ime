@@ -2314,6 +2314,12 @@ bool Session::SendCommandImpl(commands::Command* command) {
     case commands::SessionCommand::CONVERT_NEXT_PAGE:
       result = ConvertNextPage(command);
       break;
+    case commands::SessionCommand::SCROLL_SUGGESTION_NEXT:
+      result = ScrollCandidates(true, command);
+      break;
+    case commands::SessionCommand::SCROLL_SUGGESTION_PREV:
+      result = ScrollCandidates(false, command);
+      break;
     case commands::SessionCommand::TURN_ON_IME:
       result = MakeSureIMEOn(command);
       break;
@@ -2945,6 +2951,10 @@ bool Session::ExecutePrecompositionCommand(
       return CommitSuggestionAt(1, command);
     case keymap::PrecompositionState::COMMIT_SUGGESTION_3:
       return CommitSuggestionAt(2, command);
+    case keymap::PrecompositionState::SCROLL_SUGGESTION_NEXT:
+      return ScrollZeroQuerySuggestion(true, command);
+    case keymap::PrecompositionState::SCROLL_SUGGESTION_PREV:
+      return ScrollZeroQuerySuggestion(false, command);
     case keymap::PrecompositionState::SUPPRESS_FIRST_SUGGESTION:
       return SuppressFirstSuggestion(command);
     case keymap::PrecompositionState::PREDICT_AND_CONVERT:
@@ -9847,6 +9857,65 @@ bool Session::SuppressFirstSuggestion(commands::Command* command) {
   return true;
 }
 
+// Run with you: show the next / previous page of the "next word" list. Pages
+// are as large as the words that were shown (3, or 2 for topic-only lists).
+bool Session::ScrollZeroQuerySuggestion(bool next, commands::Command* command) {
+  if (context_->state() != ImeContext::PRECOMPOSITION ||
+      !context_->converter().CheckState(EngineConverterInterface::SUGGESTION) ||
+      zero_query_text_.empty() ||
+      (!next && zero_query_pages_.empty())) {
+    return DoNothing(command);
+  }
+  commands::Output shown;
+  context_->converter().FillOutput(context_->composer(), &shown);
+  const size_t shown_size = shown.has_candidate_window()
+                                ? shown.candidate_window().candidate_size()
+                                : 0;
+  if (shown_size == 0) return DoNothing(command);
+
+  const size_t old_offset = zero_query_offset_;
+  const std::vector<size_t> old_pages = zero_query_pages_;
+  size_t target = old_offset;
+  std::vector<size_t> pages = old_pages;
+  if (next) {
+    target = old_offset + shown_size;
+    pages.push_back(shown_size);
+  } else {
+    target = old_offset - pages.back();
+    pages.pop_back();
+  }
+  commands::Input input = command->input();
+  input.mutable_context()->set_preceding_text(zero_query_text_);
+  input.mutable_context()->set_run_with_you_zero_query_offset(target);
+  zero_query_scrolling_ = true;
+  const bool ok = Suggest(input);
+  if (ok) {
+    zero_query_offset_ = target;
+    zero_query_pages_ = std::move(pages);
+  } else {
+    // Nothing more to show: keep the page that was there.
+    input.mutable_context()->set_run_with_you_zero_query_offset(old_offset);
+    Suggest(input);
+    zero_query_offset_ = old_offset;
+    zero_query_pages_ = old_pages;
+  }
+  zero_query_scrolling_ = false;
+  command->mutable_output()->set_consumed(true);
+  Output(command);
+  return true;
+}
+
+// Run with you: the mouse wheel over the candidate window.
+bool Session::ScrollCandidates(bool next, commands::Command* command) {
+  if (context_->state() & ImeContext::CONVERSION) {
+    return next ? ConvertNextPage(command) : ConvertPrevPage(command);
+  }
+  if (context_->state() == ImeContext::PRECOMPOSITION) {
+    return ScrollZeroQuerySuggestion(next, command);
+  }
+  return DoNothing(command);
+}
+
 // Run with you: remember the text the converter just committed (a taken
 // suggestion / clicked candidate) so that the suggestion that follows sees it,
 // as the client read the preceding text before this key.
@@ -10189,6 +10258,19 @@ bool Session::Suggest(const commands::Input& input) {
     patched_context.set_preceding_text(
         absl::StrCat(patched_context.preceding_text(), just_committed));
     suggest_context = &patched_context;
+  }
+
+  // Run with you: remember the text a "next word" list was made for (to
+  // scroll it later) and start again from the first page, unless this call is
+  // the scroll itself.
+  if (!zero_query_scrolling_) {
+    zero_query_offset_ = 0;
+    zero_query_pages_.clear();
+    if (context_->composer().GetLength() == 0) {
+      zero_query_text_ = suggest_context->preceding_text();
+    } else {
+      zero_query_text_.clear();
+    }
   }
 
   if (SuppressSuggestion(input)) {

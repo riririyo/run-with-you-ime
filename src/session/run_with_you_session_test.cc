@@ -33,12 +33,14 @@
 // candidates never appeared on Windows because the desktop prediction path
 // did not call the zero-query decoder at all.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "absl/log/check.h"
 #include "composer/key_parser.h"
@@ -213,6 +215,46 @@ TEST_F(RunWithYouSessionTest, ChainOfTakenCandidatesNeverRepeats) {
       command = next;
     }
   }
+}
+
+// Scrolling the list shown after a commit (mouse wheel command): the next
+// page never repeats the first one, and going back shows the first again.
+TEST_F(RunWithYouSessionTest, ScrollNextWordList) {
+  commands::Command command;
+  Type("sakka-", &command);
+  command.Clear();
+  ASSERT_TRUE(session_->ConvertToFullKatakana(&command));
+  command.Clear();
+  ASSERT_TRUE(session_->Commit(&command));
+  ASSERT_TRUE(command.output().has_candidate_window());
+  std::vector<std::string> page1;
+  for (const auto& c : command.output().candidate_window().candidate()) {
+    page1.push_back(c.value());
+  }
+  ASSERT_FALSE(page1.empty());
+
+  auto scroll = [&](commands::SessionCommand::CommandType type) {
+    commands::Command next;
+    next.mutable_input()->set_type(commands::Input::SEND_COMMAND);
+    next.mutable_input()->mutable_command()->set_type(type);
+    next.mutable_input()->mutable_context()->set_preceding_text("サッカー");
+    EXPECT_TRUE(session_->SendCommand(&next));
+    std::vector<std::string> values;
+    for (const auto& c : next.output().candidate_window().candidate()) {
+      values.push_back(c.value());
+    }
+    return values;
+  };
+  const std::vector<std::string> page2 =
+      scroll(commands::SessionCommand::SCROLL_SUGGESTION_NEXT);
+  if (page2 != page1) {
+    for (const std::string& v : page2) {
+      EXPECT_EQ(std::count(page1.begin(), page1.end(), v), 0) << v;
+    }
+    EXPECT_EQ(scroll(commands::SessionCommand::SCROLL_SUGGESTION_PREV), page1);
+  }
+  // Back at the top, "previous" keeps the first page.
+  EXPECT_EQ(scroll(commands::SessionCommand::SCROLL_SUGGESTION_PREV), page1);
 }
 
 // Stage 4: Ctrl+Delete (SuppressFirstSuggestion) removes the first candidate

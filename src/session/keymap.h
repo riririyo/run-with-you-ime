@@ -97,6 +97,8 @@ struct PrecompositionState {
     COMMIT_FIRST_SUGGESTION,  // ATOK's Shift-Enter style
     COMMIT_SUGGESTION_2,      // Run with you: the 2nd / 3rd shown candidate
     COMMIT_SUGGESTION_3,
+    SCROLL_SUGGESTION_NEXT,   // Run with you: Alt+Down / Alt+Up
+    SCROLL_SUGGESTION_PREV,
     SUPPRESS_FIRST_SUGGESTION,  // Run with you: Ctrl+Delete, never offer it again
     PREDICT_AND_CONVERT,
 

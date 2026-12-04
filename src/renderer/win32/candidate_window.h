@@ -89,6 +89,7 @@ class CandidateWindow : public ATL::CWindowImpl<CandidateWindow, ATL::CWindow,
   MESSAGE_HANDLER(WM_MOUSEACTIVATE, OnMouseActivate)
   MESSAGE_HANDLER(WM_LBUTTONDOWN, OnLButtonDown)
   MESSAGE_HANDLER(WM_LBUTTONUP, OnLButtonUp)
+  MESSAGE_HANDLER(WM_MOUSEWHEEL, OnMouseWheel)
   MESSAGE_HANDLER(WM_RBUTTONUP, OnRButtonUp)
   MESSAGE_HANDLER(kPinPopupSelectedMessage, OnPinPopupSelectMessage)
   MESSAGE_HANDLER(kPinPopupDismissMessage, OnPinPopupDismissMessage)
@@ -112,6 +113,8 @@ class CandidateWindow : public ATL::CWindowImpl<CandidateWindow, ATL::CWindow,
   }
   void OnLButtonDown(UINT nFlags, CPoint point);
   void OnLButtonUp(UINT nFlags, CPoint point);
+  // Run with you: the wheel shows the next / previous page of candidates.
+  void OnMouseWheel(int wheel_delta);
   void OnRButtonUp(CPoint point);
   void DismissPinPopup();
   void OnPinPopupSelected(HWND popup);
@@ -253,6 +256,11 @@ class CandidateWindow : public ATL::CWindowImpl<CandidateWindow, ATL::CWindow,
                              BOOL& handled) {
     OnLButtonUp(static_cast<UINT>(wparam),
                 CPoint(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)));
+    return 0;
+  }
+  inline LRESULT OnMouseWheel(UINT msg_id, WPARAM wparam, LPARAM lparam,
+                              BOOL& handled) {
+    OnMouseWheel(GET_WHEEL_DELTA_WPARAM(wparam));
     return 0;
   }
   inline LRESULT OnRButtonUp(UINT msg_id, WPARAM wparam, LPARAM lparam,

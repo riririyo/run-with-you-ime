@@ -218,6 +218,33 @@ TEST_F(ContinuationDecoderTest, TopicOfRecentCommitsBringsRelatedWords) {
   EXPECT_TRUE(decoder.Suggest("きのうは", now + 30 * 60).empty());
 }
 
+TEST_F(ContinuationDecoderTest, OffsetSkipsTheBestWordsForScrolling) {
+  TopicMemory memory;
+  const ContinuationDecoder decoder(&memory);
+  const int64_t now = 1'800'000'000;
+  ContinuationContext all;
+  all.max_results = 6;
+  const auto six = decoder.Suggest("小沢健二", now, all);
+  ASSERT_GE(six.size(), 4u);
+  ContinuationContext first;
+  first.max_results = 3;
+  const auto page1 = decoder.Suggest("小沢健二", now, first);
+  ContinuationContext second = first;
+  second.offset = 3;
+  const auto page2 = decoder.Suggest("小沢健二", now, second);
+  ASSERT_EQ(page1.size(), 3u);
+  for (size_t i = 0; i < page1.size(); ++i) {
+    EXPECT_EQ(page1[i].first, six[i].first);
+  }
+  ASSERT_FALSE(page2.empty());
+  for (size_t i = 0; i < page2.size(); ++i) {
+    EXPECT_EQ(page2[i].first, six[3 + i].first);
+  }
+  for (const auto& entry : page2) {
+    EXPECT_FALSE(Has(page1, entry.first));
+  }
+}
+
 TEST_F(ContinuationDecoderTest, TopicBoostHalvesAndExpires) {
   TopicMemory memory;
   const ContinuationDecoder decoder(&memory);

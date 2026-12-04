@@ -475,6 +475,12 @@ message SessionCommand {
     // Explicit user preference; does not commit a candidate.
     PIN_CANDIDATE = 32;
     UNPIN_CANDIDATE = 33;
+
+    // Run with you: mouse wheel over the candidate window. Shows the next /
+    // previous page of candidates (conversion list: page, "next word" list
+    // right after a commit: the next / previous three words).
+    SCROLL_SUGGESTION_NEXT = 34;
+    SCROLL_SUGGESTION_PREV = 35;
   }
   required CommandType type = 1;
 
@@ -571,6 +577,9 @@ message Context {
   // Sent once per change by the Windows client. Kept in RAM only (copy
   // history), unless the user pins it.
   optional string clipboard_text = 1008;
+  // Run with you: how many "next word" candidates to skip (scrolling the
+  // list shown right after a commit). Set by the server itself.
+  optional uint32 run_with_you_zero_query_offset = 1009 [default = 0];
 
   // If this is true, suggestion feature is disabled regardless the
   // configuration.  If this is false, suggestion feature is followed

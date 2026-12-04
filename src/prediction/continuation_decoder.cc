@@ -247,6 +247,7 @@ ContinuationContext ContinuationDecoder::ContextOf(
   out.app = AppTone::NormalizeExeName(context.application_exe_name());
   out.tone = AppTone::Resolve(out.app, context.foreground_window_title());
   out.following_text = context.following_text();
+  out.offset = context.run_with_you_zero_query_offset();
   return out;
 }
 
@@ -417,15 +418,21 @@ std::vector<std::pair<std::string, double>> ContinuationDecoder::Suggest(
   // At most kMaxToneResults tone words, then the overall limit.
   size_t limit = anchor.empty() ? kMaxTopicOnlyResults : kMaxResults;
   if (context.max_results > 0) limit = context.max_results;
+  limit += context.offset;
   std::vector<std::pair<std::string, double>> limited;
   size_t tone_count = 0;
   for (auto& entry : out) {
     if (limited.size() >= limit) break;
     if (tone_scores.count(entry.first) > 0) {
-      if (tone_count >= kMaxToneResults) continue;
+      if (tone_count >= kMaxToneResults + context.offset / 2) continue;
       ++tone_count;
     }
     limited.push_back(std::move(entry));
+  }
+  if (context.offset > 0) {
+    limited.erase(limited.begin(),
+                  limited.begin() +
+                      std::min(context.offset, limited.size()));
   }
   return limited;
 }
@@ -467,7 +474,8 @@ std::vector<Result> ContinuationDecoder::Decode(
     wcost += kWcostStep;
   }
   // Copy history: what was copied a moment ago.
-  if (request.config().run_with_you_copy_history_size() > 0) {
+  if (request.config().run_with_you_copy_history_size() > 0 &&
+      context.offset == 0) {
     CopyHistory::Global().SetCapacity(
         request.config().run_with_you_copy_history_size());
     CopyHistory::MaybeLoadFile();

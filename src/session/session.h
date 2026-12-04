@@ -729,6 +729,16 @@ class Session {
   std::string just_committed_text_;
   void RememberJustCommittedFromConverter(bool zero_query_take);
 
+  // Run with you: scrolling the "next word" list shown right after a commit
+  // (mouse wheel, Alt+Down / Alt+Up). The text the list was made for and the
+  // sizes of the pages that were skipped.
+  std::string zero_query_text_;
+  std::vector<size_t> zero_query_pages_;  // sizes of the pages before this one
+  bool zero_query_scrolling_ = false;
+  size_t zero_query_offset_ = 0;
+  bool ScrollZeroQuerySuggestion(bool next, commands::Command* command);
+  bool ScrollCandidates(bool next, commands::Command* command);
+
   // sakiyomi stage 3: gray text after the typed text (inline completion).
   // See session/inline_completion.h and SAKIYOMI.md.
   struct InlineGhost {
