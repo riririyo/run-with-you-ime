@@ -58,6 +58,17 @@ constexpr wchar_t kDefaultPipeName[] = L"\\\\.\\pipe\\mozc_zenz_scorer";
 constexpr wchar_t kSingleInstanceMutexName[] =
     L"Local\\MozcZenzScorerSingleInstance";
 
+// sakiyomi small AI: the same scorer, started as
+//   mozc_zenz_scorer.exe --small-lm "<model.gguf>"
+// serves a second model (llm-jp-3-150m, Q4_K_M) on its own pipe, with its own
+// single-instance mutex. The Zenz instance is not touched.
+constexpr wchar_t kSmallLmPipeName[] = L"\\\\.\\pipe\\mozc_zenz_scorer_smalllm";
+constexpr wchar_t kSmallLmMutexName[] =
+    L"Local\\MozcZenzScorerSmallLmSingleInstance";
+constexpr int kSmallLmCtx = 512;
+constexpr int kSmallLmThreads = 2;
+constexpr int kSmallLmNPredict = 8;
+
 constexpr wchar_t kDefaultHost[] = L"127.0.0.1";
 constexpr int kApiKeyBytes = 32;
 constexpr int kDefaultCtx = 256;
@@ -1811,7 +1822,20 @@ int RunServer(const Options& options) {
 
 }  // namespace
 
-int wmain() {
+int wmain(int argc, wchar_t** argv) {
+  // --small-lm <model.gguf>: serve the small next-word model instead of Zenz.
+  bool small_lm = false;
+  std::wstring small_lm_model;
+  if (argc >= 3 && std::wstring(argv[1]) == L"--small-lm") {
+    small_lm = true;
+    small_lm_model = argv[2];
+    const std::wstring suffix = L".gguf";
+    if (small_lm_model.size() <= suffix.size() ||
+        small_lm_model.compare(small_lm_model.size() - suffix.size(),
+                               suffix.size(), suffix) != 0) {
+      return 2;
+    }
+  }
   ::SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
 
   WSADATA winsock_data = {};
@@ -1824,7 +1848,8 @@ int wmain() {
   }
 
   HANDLE single_instance_mutex =
-      ::CreateMutexW(nullptr, TRUE, kSingleInstanceMutexName);
+      ::CreateMutexW(nullptr, TRUE,
+                     small_lm ? kSmallLmMutexName : kSingleInstanceMutexName);
 
   if (single_instance_mutex != nullptr &&
       ::GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -1834,7 +1859,14 @@ int wmain() {
     return 0;
   }
 
-  const Options options = LoadOptions();
+  Options options = LoadOptions();
+  if (small_lm) {
+    options.pipe_name = kSmallLmPipeName;
+    options.model_path = small_lm_model;
+    options.ctx = kSmallLmCtx;
+    options.threads = kSmallLmThreads;
+    options.n_predict = kSmallLmNPredict;
+  }
   const int result = RunServer(options);
 
   StopLlamaServer();

@@ -41,6 +41,10 @@ namespace mozc::gui {
 
 // Returns the process exit code (0 on success or "nothing to do").
 int RunUpdateCheck();
+// sakiyomi small AI: download the optional model (button in the settings),
+// and switch the setting (language bar menu item).
+int RunSmallLmDownload();
+int RunSmallLmToggle();
 
 }  // namespace mozc::gui
 

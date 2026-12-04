@@ -57,6 +57,8 @@ class TipLangBarCallback : public IUnknown {
     kMyInfo = 24,
     // sakiyomi: "更新を確認" (only when pressed).
     kCheckUpdate = 25,
+    // sakiyomi small AI: switch on / off (offers the model download first).
+    kSmallLm = 26,
 
     // Help Menu
     kHelp = 30,

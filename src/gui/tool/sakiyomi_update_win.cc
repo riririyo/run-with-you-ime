@@ -32,7 +32,13 @@
 #include <cstddef>
 #include <string>
 
+#include "base/file_util.h"
 #include "base/sakiyomi_update.h"
+#include "base/small_lm_model.h"
+#include "client/client.h"
+#include "client/client_interface.h"
+#include "protocol/commands.pb.h"
+#include "protocol/config.pb.h"
 
 #ifdef _WIN32
 
@@ -43,6 +49,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "advapi32.lib")
@@ -283,12 +290,108 @@ int RunUpdateCheck() {
   return 0;
 }
 
+// sakiyomi small AI: the "download the model" button. Asks first (size and
+// source are shown), downloads to a .part file, checks size and SHA-256, and
+// only then gives it its final name.
+int RunSmallLmDownload() {
+  namespace sm = ::mozc::small_lm_model;
+  if (sm::Present()) {
+    Say(L"小さなAIのモデルはすでに入っています。");
+    return 0;
+  }
+  const int answer = ::MessageBoxW(
+      nullptr,
+      L"小さなAI（次の言葉の予測を良くする）のモデルをダウンロードします。\n\n"
+      L"・大きさ: 約103MB\n"
+      L"・入手先: github.com/riririyo/run-with-you-ime の small-lm-v1\n"
+      L"  （llm-jp-3-150m, Apache-2.0）\n"
+      L"・送るのは「ダウンロードしたい」という要求だけです。入力した文字は送りません。\n\n"
+      L"ダウンロードしますか？",
+      L"sakiyomi", MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST);
+  if (answer != IDYES) return 0;
+
+  mozc::FileUtil::CreateDirectory(sm::Directory()).IgnoreError();
+  const std::wstring final_path = Widen(sm::Path());
+  const std::wstring part_path = final_path + L".part";
+  HANDLE out = ::CreateFileW(part_path.c_str(), GENERIC_WRITE, 0, nullptr,
+                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (out == INVALID_HANDLE_VALUE) {
+    Say(L"ダウンロードできませんでした。", MB_ICONWARNING);
+    return 0;
+  }
+  // GitHub release downloads can take a while; the idle timeouts of HttpGet
+  // still apply to each read.
+  uint64_t total = 0;
+  const bool downloaded = HttpGet(
+      sm::kUrl, L"", [&](const char* data, DWORD size) {
+        total += size;
+        if (total > static_cast<uint64_t>(sm::kBytes)) return false;
+        DWORD written = 0;
+        return ::WriteFile(out, data, size, &written, nullptr) != 0 &&
+               written == size;
+      });
+  ::CloseHandle(out);
+  if (!downloaded || total != static_cast<uint64_t>(sm::kBytes)) {
+    ::DeleteFileW(part_path.c_str());
+    Say(L"ダウンロードできませんでした。\n\nネットワークを確認して、もう一度試してください。",
+        MB_ICONWARNING);
+    return 0;
+  }
+  std::string actual;
+  if (!Sha256OfFile(part_path, &actual) || actual != sm::kSha256) {
+    ::DeleteFileW(part_path.c_str());
+    Say(L"ダウンロードしたファイルを確認できませんでした。使わずに消しました。",
+        MB_ICONWARNING);
+    return 0;
+  }
+  if (!::MoveFileExW(part_path.c_str(), final_path.c_str(),
+                     MOVEFILE_REPLACE_EXISTING)) {
+    ::DeleteFileW(part_path.c_str());
+    Say(L"保存できませんでした。", MB_ICONWARNING);
+    return 0;
+  }
+  Say(L"ダウンロードできました。\n設定の「小さなAI」をオンにすると使われます。");
+  return 0;
+}
+
+// sakiyomi small AI: the tray / language bar item. Switches the setting. When
+// it is turned on and the model is missing, the download is offered first.
+int RunSmallLmToggle() {
+  namespace sm = ::mozc::small_lm_model;
+  std::unique_ptr<mozc::client::ClientInterface> client =
+      mozc::client::ClientFactory::NewClient();
+  mozc::config::Config config;
+  if (!client->CheckVersionOrRestartServer() || !client->GetConfig(&config)) {
+    Say(L"設定を読めませんでした。", MB_ICONWARNING);
+    return 0;
+  }
+  const mozc::config::Config before = config;
+  const bool turn_on = !config.run_with_you_small_lm();
+  if (turn_on && !sm::Present()) {
+    RunSmallLmDownload();
+    if (!sm::Present()) return 0;
+  }
+  config.set_run_with_you_small_lm(turn_on);
+  mozc::config::Config committed;
+  const auto result = client->CompareAndSetConfig(before, config, &committed);
+  if (result != mozc::commands::Output::CONFIG_UPDATE_SUCCESS &&
+      result != mozc::commands::Output::CONFIG_UPDATE_UNKNOWN) {
+    Say(L"設定を保存できませんでした。", MB_ICONWARNING);
+    return 0;
+  }
+  Say(turn_on ? L"小さなAIをオンにしました。\nこのPCで遅いと自動で止まります。"
+              : L"小さなAIをオフにしました。");
+  return 0;
+}
+
 }  // namespace mozc::gui
 
 #else  // _WIN32
 
 namespace mozc::gui {
 int RunUpdateCheck() { return 1; }
+int RunSmallLmDownload() { return 1; }
+int RunSmallLmToggle() { return 1; }
 }  // namespace mozc::gui
 
 #endif  // _WIN32

@@ -118,7 +118,10 @@
 #include "base/config_file_stream.h"
 #include "base/file_util.h"
 #include "base/system_util.h"
+#include "base/const.h"
 #include "base/hash.h"
+#include "base/process.h"
+#include "base/small_lm_model.h"
 #include "client/client.h"
 #include "composer/english_input_exceptions.h"
 #include "config/config_handler.h"
@@ -792,6 +795,44 @@ ConfigDialog::ConfigDialog()
                      "同音異義語を話題に合わせる"),
       helpers);
   helpers_layout->addWidget(rwy_zenz_topic_);
+  // sakiyomi small AI (opt-in, off by default; the model is not in the
+  // installer and is downloaded with the button).
+  rwy_small_lm_ = new QCheckBox(
+      QStringLiteral("小さなAI：文字を打っている間、次に来そうな言葉の予測を良くする"
+                     "（このPCの中だけで動く小さな言語モデル。遅いPCでは自動で止まる）"),
+      helpers);
+  helpers_layout->addWidget(rwy_small_lm_);
+  rwy_small_lm_status_ = new QLabel(helpers);
+  rwy_small_lm_download_ = new QPushButton(
+      QStringLiteral("モデルをダウンロード（約103MB・GitHub）"), helpers);
+  helpers_layout->addWidget(rwy_small_lm_status_);
+  helpers_layout->addWidget(rwy_small_lm_download_);
+  {
+    const auto refresh_small_lm_status = [this]() {
+      const std::string stopped = small_lm_model::ReadStatus();
+      QString text;
+      if (!small_lm_model::Present()) {
+        text = QStringLiteral("モデル：まだダウンロードしていません");
+      } else if (!stopped.empty()) {
+        text = QStringLiteral("モデル：入っています。ただし自動で止まりました（") +
+               QString::fromStdString(stopped) +
+               QStringLiteral("）。オフ→オンにすると、もう一度試します");
+      } else {
+        text = QStringLiteral("モデル：入っています");
+      }
+      rwy_small_lm_status_->setText(text);
+      rwy_small_lm_download_->setEnabled(!small_lm_model::Present());
+    };
+    refresh_small_lm_status();
+    QObject::connect(rwy_small_lm_download_, &QPushButton::clicked, this,
+                     []() {
+                       Process::SpawnMozcProcess(kMozcTool,
+                                                 "--mode=small_lm_download");
+                     });
+    auto* timer = new QTimer(this);
+    QObject::connect(timer, &QTimer::timeout, this, refresh_small_lm_status);
+    timer->start(2000);
+  }
   helpers_layout->addWidget(rwy_number_format_);
   helpers_layout->addWidget(rwy_number_fullwidth_);
   helpers_layout->addWidget(rwy_number_comma_);
@@ -859,7 +900,7 @@ ConfigDialog::ConfigDialog()
   for (QCheckBox* box :
        {rwy_number_format_, rwy_number_fullwidth_, rwy_number_comma_,
         rwy_typo_, rwy_inline_, rwy_rewrite_menu_, rwy_kana_helpers_,
-        rwy_zenz_topic_}) {
+        rwy_zenz_topic_, rwy_small_lm_}) {
     QObject::connect(box, &QCheckBox::toggled, this,
                      [rwy_changed](bool) { rwy_changed(); });
   }
@@ -6543,6 +6584,7 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
   rwy_rewrite_menu_->setChecked(config.run_with_you_rewrite_menu());
   rwy_kana_helpers_->setChecked(config.run_with_you_kana_helpers());
   rwy_zenz_topic_->setChecked(config.run_with_you_zenz_topic());
+  rwy_small_lm_->setChecked(config.run_with_you_small_lm());
   rwy_inline_->setChecked(config.run_with_you_inline_completion());
   rwy_inline_accept_->setCurrentIndex(
       static_cast<int>(config.run_with_you_inline_accept_key()));
@@ -6988,6 +7030,7 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
   config->set_run_with_you_rewrite_menu(rwy_rewrite_menu_->isChecked());
   config->set_run_with_you_kana_helpers(rwy_kana_helpers_->isChecked());
   config->set_run_with_you_zenz_topic(rwy_zenz_topic_->isChecked());
+  config->set_run_with_you_small_lm(rwy_small_lm_->isChecked());
   config->set_run_with_you_inline_completion(rwy_inline_->isChecked());
   switch (rwy_inline_accept_->currentIndex()) {
     case 1:

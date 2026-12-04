@@ -60,7 +60,15 @@ mozc_cc_library(
     name = "sakiyomi_update_win",
     srcs = ["sakiyomi_update_win.cc"],
     hdrs = ["sakiyomi_update_win.h"],
-    deps = ["//base:sakiyomi_update"],
+    deps = [
+        "//base:file_util",
+        "//base:sakiyomi_update",
+        "//base:small_lm_model",
+        "//client",
+        "//client:client_interface",
+        "//protocol:commands_cc_proto",
+        "//protocol:config_cc_proto",
+    ],
 )
 
 mozc_cc_qt_library(

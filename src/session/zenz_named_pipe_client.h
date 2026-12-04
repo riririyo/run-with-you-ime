@@ -2,6 +2,8 @@
 #define MOZC_SESSION_ZENZ_NAMED_PIPE_CLIENT_H_
 
 #include <cstdint>
+#include <string>
+#include <utility>
 
 #include "session/zenz_live_corrector.h"
 
@@ -29,11 +31,19 @@ class ZenzNamedPipeClient final : public ZenzClient {
           kDefaultTransportSafetyTimeoutMsec);
   ~ZenzNamedPipeClient() override = default;
 
+  // sakiyomi small AI: extra command line for a scorer that has to be started
+  // for this client (e.g. L"--small-lm \"C:\\...\\model.gguf\""). Empty (the
+  // default) = the Zenz scorer, as before.
+  void SetScorerLaunchArguments(std::wstring arguments) {
+    launch_arguments_ = std::move(arguments);
+  }
+
   bool IsAvailable() const override;
   ZenzLiveResponse Convert(const ZenzLiveRequest& request) override;
 
  private:
   uint32_t transport_safety_timeout_msec_;
+  std::wstring launch_arguments_;
 #if defined(_WIN32)
   PeerVerifierForTesting verifier_for_testing_ = nullptr;
 #endif

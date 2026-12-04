@@ -75,6 +75,11 @@ void SmallLm::SetBackendFactory(
   factory_tried_ = false;
 }
 
+void SmallLm::SetStatusSink(std::function<void(const std::string&)> sink) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  status_sink_ = std::move(sink);
+}
+
 void SmallLm::Configure(bool enabled) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (enabled && !enabled_) {
@@ -87,6 +92,7 @@ void SmallLm::Configure(bool enabled) {
     since_check_ = 0;
     stats_ = Stats();
     cache_.clear();
+    if (status_sink_) status_sink_("");
   }
   enabled_ = enabled;
 }
@@ -264,6 +270,7 @@ void SmallLm::RecordLocked(uint32_t latency_msec, bool ok, bool timed_out) {
         !auto_stop_disabled_) {
       auto_stopped_ = true;
       stop_reason_ = "the model did not answer";
+      if (status_sink_) status_sink_(absl::StrCat("stopped: ", stop_reason_));
     }
     return;
   }
@@ -282,6 +289,7 @@ void SmallLm::RecordLocked(uint32_t latency_msec, bool ok, bool timed_out) {
       auto_stopped_ = true;
       stop_reason_ = absl::StrCat("too slow on this PC (median ",
                                   stats_.median_msec, " ms)");
+      if (status_sink_) status_sink_(absl::StrCat("stopped: ", stop_reason_));
     }
   }
 }

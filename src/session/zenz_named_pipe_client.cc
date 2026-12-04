@@ -379,12 +379,17 @@ bool IsTrustedScorerPipeServer(HANDLE pipe) {
                                 image_path.c_str(), -1, TRUE) == CSTR_EQUAL;
 }
 
-bool LaunchZenzScorerIfNeeded() {
+bool LaunchZenzScorerIfNeeded(const std::wstring& arguments) {
   // Do not make scorer launch a one-shot decision.  The scorer process may be
   // killed independently from mozc_server.exe during development, upgrade, or
   // crash recovery.  Throttle only very recent launch attempts to avoid spawning
   // many scorer processes while the pipe is still being created.
-  static std::atomic<DWORD> last_launch_tick{0};
+  // sakiyomi small AI starts a second scorer with arguments; it has its own
+  // throttle so that it never delays the Zenz launch (and the reverse).
+  static std::atomic<DWORD> last_launch_tick_zenz{0};
+  static std::atomic<DWORD> last_launch_tick_small{0};
+  std::atomic<DWORD>& last_launch_tick =
+      arguments.empty() ? last_launch_tick_zenz : last_launch_tick_small;
 
   constexpr DWORD kLaunchThrottleMsec = 2000;
 
@@ -420,6 +425,10 @@ bool LaunchZenzScorerIfNeeded() {
   std::wstring command_line = L"\"";
   command_line.append(scorer_path);
   command_line.append(L"\"");
+  if (!arguments.empty()) {
+    command_line.append(L" ");
+    command_line.append(arguments);
+  }
 
   std::vector<wchar_t> command_line_buffer(
       command_line.begin(), command_line.end());
@@ -458,6 +467,7 @@ bool LaunchZenzScorerIfNeeded() {
 }
 
 HANDLE OpenPipeWithAutoLaunch(const std::wstring& pipe_name,
+                              const std::wstring& launch_arguments,
                               uint32_t request_timeout_msec,
                               Deadline transport_deadline,
                               HANDLE cancellation_event) {
@@ -481,7 +491,7 @@ HANDLE OpenPipeWithAutoLaunch(const std::wstring& pipe_name,
           .append(std::to_wstring(error)));
 
   if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
-    const bool launched = LaunchZenzScorerIfNeeded();
+    const bool launched = LaunchZenzScorerIfNeeded(launch_arguments);
     ZenzPipeDebugOutput(
         std::wstring(L"scorer launch requested launched=")
             .append(launched ? L"true" : L"false"));
@@ -648,7 +658,8 @@ ZenzLiveResponse ZenzNamedPipeClient::Convert(
     return response;
   }
 
-  ScopedWinHandle pipe(OpenPipeWithAutoLaunch(pipe_name, request.timeout_msec,
+  ScopedWinHandle pipe(OpenPipeWithAutoLaunch(pipe_name, launch_arguments_,
+                                              request.timeout_msec,
                                               transport_deadline,
                                               cancellation_event.get()));
 

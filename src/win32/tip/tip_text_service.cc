@@ -278,6 +278,9 @@ std::string GetMozcToolCommand(TipLangBarCallback::ItemId menu_id) {
     case TipLangBarCallback::kMyInfo:
       // Run with you: open the "Run with you" tab of the settings dialog.
       return "config_dialog --config_tab=run_with_you";
+    case TipLangBarCallback::kSmallLm:
+      // sakiyomi small AI: switch the setting (download offered first).
+      return "small_lm_toggle";
     case TipLangBarCallback::kCheckUpdate:
       // sakiyomi: ask GitHub for the latest release (only when pressed).
       return "update_check";
@@ -1009,6 +1012,7 @@ class TipTextServiceImpl
       case TipLangBarCallback::kCopyHistory:
       case TipLangBarCallback::kMyInfo:
       case TipLangBarCallback::kCheckUpdate:
+      case TipLangBarCallback::kSmallLm:
       case TipLangBarCallback::kAbout:
         return SpawnTool(GetMozcToolCommand(menu_id));
       case TipLangBarCallback::kHelp:

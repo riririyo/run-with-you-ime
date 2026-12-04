@@ -317,6 +317,13 @@ int RunMozcTool(int argc, char *argv[]) {
     return mozc::gui::RunUpdateCheck();
   }
 
+  if (absl::GetFlag(FLAGS_mode) == "small_lm_download") {
+    return mozc::gui::RunSmallLmDownload();
+  }
+  if (absl::GetFlag(FLAGS_mode) == "small_lm_toggle") {
+    return mozc::gui::RunSmallLmToggle();
+  }
+
   if (absl::GetFlag(FLAGS_mode) == "config_dialog") {
     if (!absl::GetFlag(FLAGS_config_tab).empty()) {
       qputenv("RUN_WITH_YOU_CONFIG_TAB",

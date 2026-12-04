@@ -63,6 +63,7 @@
 #include "prediction/continuation_user.h"
 #include "prediction/personal_memory.h"
 #include "prediction/topic_memory.h"
+#include "session/small_lm_pipe_backend.h"
 #include "session/zenz_topic_hint.h"
 #include "session/inline_completion.h"
 #include "request/conversion_request.h"
@@ -2020,7 +2021,10 @@ void AccumulateCommandOutput(const commands::Output& step_output,
 }  // namespace
 
 Session::Session(const EngineInterface& engine)
-    : context_(CreateContext(engine)) {}
+    : context_(CreateContext(engine)) {
+  // sakiyomi small AI (opt-in): how to reach the model, if it is ever turned on.
+  RegisterSmallLmPipeBackend();
+}
 
 std::unique_ptr<ImeContext> Session::CreateContext(
     const EngineInterface& engine) const {

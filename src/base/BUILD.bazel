@@ -1174,6 +1174,18 @@ mozc_cc_test(
     ],
 )
 
+# sakiyomi small AI: where the optional model is and where it comes from.
+mozc_cc_library(
+    name = "small_lm_model",
+    srcs = ["small_lm_model.cc"],
+    hdrs = ["small_lm_model.h"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":file_util",
+        ":system_util",
+    ],
+)
+
 # sakiyomi stage 6: update check logic (no network, no Windows API).
 mozc_cc_library(
     name = "sakiyomi_update",

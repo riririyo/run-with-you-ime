@@ -40,6 +40,7 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QPlainTextEdit;
+class QPushButton;
 class QSpinBox;
 class QTableWidget;
 class QVBoxLayout;
@@ -146,6 +147,9 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   QCheckBox* rwy_rewrite_menu_ = nullptr;
   QCheckBox* rwy_kana_helpers_ = nullptr;
   QCheckBox* rwy_zenz_topic_ = nullptr;
+  QCheckBox* rwy_small_lm_ = nullptr;
+  QLabel* rwy_small_lm_status_ = nullptr;
+  QPushButton* rwy_small_lm_download_ = nullptr;
   QCheckBox* rwy_inline_ = nullptr;
   QComboBox* rwy_inline_accept_ = nullptr;
   QCheckBox* rwy_number_fullwidth_ = nullptr;

@@ -198,6 +198,7 @@ mozc_cc_library(
     name = "session",
     srcs = [
         "session.cc",
+        "small_lm_pipe_backend.cc",
         "zenz_client_factory.cc",
         "zenz_live_corrector.cc",
         "zenz_named_pipe_client.cc",
@@ -205,6 +206,7 @@ mozc_cc_library(
     ],
     hdrs = [
         "session.h",
+        "small_lm_pipe_backend.h",
         "zenz_client_factory.h",
         "zenz_live_corrector.h",
         "zenz_named_pipe_client.h",
@@ -229,6 +231,7 @@ mozc_cc_library(
         ":zenz_segment_projection",
         ":zenz_text_privacy_analyzer",
         "//base:clock",
+        "//base:small_lm_model",
         "//base:util",
         "//composer",
         "//composer:english_input_exceptions",
@@ -244,6 +247,7 @@ mozc_cc_library(
         "//prediction:continuation_decoder",
         "//prediction:continuation_user",
         "//prediction:personal_memory",
+        "//prediction:small_lm",
         "//prediction:topic_memory",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",

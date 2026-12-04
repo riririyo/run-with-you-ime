@@ -73,6 +73,10 @@ class SmallLm {
   void SetBackendFactory(
       std::function<std::shared_ptr<SmallLmBackend>()> factory);
 
+  // Called with the reason when the tier stops itself, and with "" when it is
+  // switched on again (the settings dialog shows it).
+  void SetStatusSink(std::function<void(const std::string&)> sink);
+
   // The setting. Turning it on again (off -> on) forgets an automatic stop.
   void Configure(bool enabled);
   // True when requests are made and answers are used.
@@ -139,6 +143,7 @@ class SmallLm {
   std::string stop_reason_;
   bool synchronous_ = false;
   bool auto_stop_disabled_ = false;
+  std::function<void(const std::string&)> status_sink_;
 
   std::optional<std::string> pending_;
   std::string in_flight_;
