@@ -11102,14 +11102,14 @@ bool Session::SuppressCandidate(commands::Command* command) {
   if (!command->input().has_command() ||
       !command->input().command().has_id() ||
       !command->input().command().has_text()) {
-    return DoNothing(command);
+    return false;  // not DoNothing: it would drop the shown list
   }
   const int id = command->input().command().id();
   const std::string& text = command->input().command().text();
   commands::Output shown;
   context_->converter().FillOutput(context_->composer(), &shown);
   if (ShownCandidateValue(shown, id) != text) {
-    return DoNothing(command);
+    return false;  // not DoNothing: it would drop the shown list
   }
   const auto notice = [&](commands::Command* c) {
     c->mutable_output()->set_notice("出さないようにしました：" + text);
@@ -11117,7 +11117,7 @@ bool Session::SuppressCandidate(commands::Command* command) {
   if (context_->state() == ImeContext::PRECOMPOSITION) {
     if (!context_->converter().CheckState(EngineConverterInterface::SUGGESTION) ||
         !prediction::ContinuationUser::SuppressIfShown(text)) {
-      return DoNothing(command);
+      return false;  // not DoNothing: it would drop the shown list
     }
     command->mutable_output()->set_consumed(true);
     Suggest(command->input());
@@ -11126,7 +11126,7 @@ bool Session::SuppressCandidate(commands::Command* command) {
     return true;
   }
   if (!context_->mutable_converter()->DeleteOrSuppressCandidate(id)) {
-    return DoNothing(command);
+    return false;  // not DoNothing: it would drop the shown list
   }
   if (context_->state() == ImeContext::CONVERSION) {
     if (!ConvertCancel(command)) return false;
