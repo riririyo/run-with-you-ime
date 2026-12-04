@@ -239,9 +239,12 @@ mozc_cc_library(
         "//engine:engine_interface",
         "//engine:pinned_candidate_store",
         ":inline_completion",
+        ":zenz_topic_hint",
+        "//prediction:app_tone",
         "//prediction:continuation_decoder",
         "//prediction:continuation_user",
         "//prediction:personal_memory",
+        "//prediction:topic_memory",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
         "//request:conversion_request",
@@ -517,6 +520,28 @@ mozc_cc_library(
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
         "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_library(
+    name = "zenz_topic_hint",
+    srcs = ["zenz_topic_hint.cc"],
+    hdrs = ["zenz_topic_hint.h"],
+    deps = [
+        "//base:util",
+        "@com_google_absl//absl/strings:string_view",
+    ],
+)
+
+mozc_cc_test(
+    name = "zenz_topic_hint_test",
+    size = "small",
+    srcs = ["zenz_topic_hint_test.cc"],
+    deps = [
+        ":zenz_prompt_builder",
+        ":zenz_topic_hint",
+        "//base:util",
+        "//testing:gunit_main",
     ],
 )
 

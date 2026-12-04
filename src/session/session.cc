@@ -58,9 +58,12 @@
 #include "engine/engine_interface.h"
 #include "engine/pinned_candidate_store.h"
 #include "protocol/commands.pb.h"
+#include "prediction/app_tone.h"
 #include "prediction/continuation_decoder.h"
 #include "prediction/continuation_user.h"
 #include "prediction/personal_memory.h"
+#include "prediction/topic_memory.h"
+#include "session/zenz_topic_hint.h"
 #include "session/inline_completion.h"
 #include "request/conversion_request.h"
 #include "protocol/config.pb.h"
@@ -7674,6 +7677,9 @@ bool Session::MaybeScheduleZenzLiveCorrection(
   prompt_options.right_context = right_context_for_prompt;
   prompt_options.profile = config.zenz_live_correction_profile();
   prompt_options.topic = config.zenz_live_correction_topic();
+  if (prompt_options.topic.empty()) {
+    prompt_options.topic = ZenzTopicFromMemory(left_context_for_prompt);
+  }
   prompt_options.style = config.zenz_live_correction_style();
   prompt_options.settings = config.zenz_live_correction_settings();
 
@@ -12209,6 +12215,34 @@ void Session::DecorateInlineCompletion(commands::Command* command) {
   session::AppendInlineCompletion(rest, output);
   inline_ghost_.shown = rest;
   inline_ghost_.last_output = *output;
+}
+
+// sakiyomi: the current topic (RAM-only topic memory, last 30 minutes) as
+// the Zenz topic condition. Off with run_with_you_zenz_topic or the master
+// switch; never in password / number / private / non-prose fields or in an
+// application the user turned off.
+std::string Session::ZenzTopicFromMemory(
+    absl::string_view left_context) const {
+  const config::Config& config = context_->GetConfig();
+  if (!config.run_with_you_continuation() ||
+      !config.run_with_you_zenz_topic()) {
+    return "";
+  }
+  switch (context_->composer().GetInputFieldType()) {
+    case commands::Context::PASSWORD:
+    case commands::Context::NUMBER:
+    case commands::Context::TEL:
+      return "";
+    default:
+      break;
+  }
+  const commands::Context& client = context_->client_context();
+  if (client.is_private_input() || client.non_prose_input_field()) return "";
+  const std::string& app = client.application_exe_name();
+  if (!app.empty() && prediction::AppTone::IsOff(app)) return "";
+  const int64_t now = prediction::ContinuationDecoder::NowSeconds();
+  return BuildZenzTopicHint(
+      prediction::TopicMemory::Global().Topics(now, 8, app), left_context);
 }
 
 // sakiyomi: a "覚えました" notice prepared while this command committed

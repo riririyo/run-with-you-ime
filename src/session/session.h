@@ -750,6 +750,8 @@ class Session {
                                   const commands::Output& suggestion_output);
   bool SendKeyImpl(commands::Command* command);
   void AttachLearnedNotice(commands::Command* command);
+  // sakiyomi: topic words for the Zenz prompt (see zenz_topic_hint.h).
+  std::string ZenzTopicFromMemory(absl::string_view left_context) const;
   bool SendCommandImpl(commands::Command* command);
 
   // Commands like EditCancel should restore the original string used for

@@ -787,6 +787,11 @@ ConfigDialog::ConfigDialog()
                      "ひらがなを変換の第1候補にする"),
       helpers);
   helpers_layout->addWidget(rwy_kana_helpers_);
+  rwy_zenz_topic_ = new QCheckBox(
+      QStringLiteral("Zenzに今の話題（この30分に書いた言葉、メモリ上だけ）を渡して、"
+                     "同音異義語を話題に合わせる"),
+      helpers);
+  helpers_layout->addWidget(rwy_zenz_topic_);
   helpers_layout->addWidget(rwy_number_format_);
   helpers_layout->addWidget(rwy_number_fullwidth_);
   helpers_layout->addWidget(rwy_number_comma_);
@@ -853,7 +858,8 @@ ConfigDialog::ConfigDialog()
                    [rwy_changed](bool) { rwy_changed(); });
   for (QCheckBox* box :
        {rwy_number_format_, rwy_number_fullwidth_, rwy_number_comma_,
-        rwy_typo_, rwy_inline_, rwy_rewrite_menu_, rwy_kana_helpers_}) {
+        rwy_typo_, rwy_inline_, rwy_rewrite_menu_, rwy_kana_helpers_,
+        rwy_zenz_topic_}) {
     QObject::connect(box, &QCheckBox::toggled, this,
                      [rwy_changed](bool) { rwy_changed(); });
   }
@@ -6536,6 +6542,7 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
   rwy_typo_->setChecked(config.run_with_you_typo_suggest());
   rwy_rewrite_menu_->setChecked(config.run_with_you_rewrite_menu());
   rwy_kana_helpers_->setChecked(config.run_with_you_kana_helpers());
+  rwy_zenz_topic_->setChecked(config.run_with_you_zenz_topic());
   rwy_inline_->setChecked(config.run_with_you_inline_completion());
   rwy_inline_accept_->setCurrentIndex(
       static_cast<int>(config.run_with_you_inline_accept_key()));
@@ -6980,6 +6987,7 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
   config->set_run_with_you_typo_suggest(rwy_typo_->isChecked());
   config->set_run_with_you_rewrite_menu(rwy_rewrite_menu_->isChecked());
   config->set_run_with_you_kana_helpers(rwy_kana_helpers_->isChecked());
+  config->set_run_with_you_zenz_topic(rwy_zenz_topic_->isChecked());
   config->set_run_with_you_inline_completion(rwy_inline_->isChecked());
   switch (rwy_inline_accept_->currentIndex()) {
     case 1:

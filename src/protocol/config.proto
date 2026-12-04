@@ -310,6 +310,12 @@ message Config {
   // ところ ...) get their hiragana form as the first conversion candidate.
   // Live conversion output is not changed, only the candidate order.
   optional bool run_with_you_kana_helpers = 1083 [default = true];
+  // sakiyomi: give Zenz the words of the current topic (RAM-only topic
+  // memory of the last 30 minutes, at most 20 characters) as its "topic"
+  // condition, so homophones follow what is being written. Used only when
+  // zenz_live_correction_topic is empty; never in password / private /
+  // non-prose fields or in applications turned off.
+  optional bool run_with_you_zenz_topic = 1084 [default = true];
 
   // The style of candidate selection shortcut.
   // Note that if the current Request has SpecialRomajiTable (== the keyevent
