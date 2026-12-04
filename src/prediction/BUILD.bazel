@@ -224,6 +224,7 @@ mozc_cc_library(
     hdrs = ["dictionary_predictor.h"],
     deps = [
         ":continuation_decoder",
+        ":small_lm",
         ":dictionary_prediction_aggregator",
         ":predictor_interface",
         ":realtime_decoder",
@@ -1083,6 +1084,27 @@ mozc_cc_test(
 )
 
 mozc_cc_library(
+    name = "small_lm",
+    srcs = ["small_lm.cc"],
+    hdrs = ["small_lm.h"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//base:util",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_test(
+    name = "small_lm_test",
+    size = "small",
+    srcs = ["small_lm_test.cc"],
+    deps = [
+        ":small_lm",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_library(
     name = "continuation_decoder",
     srcs = ["continuation_decoder.cc"],
     hdrs = ["continuation_decoder.h"],
@@ -1093,6 +1115,7 @@ mozc_cc_library(
         ":continuation_user",
         ":personal_memory",
         ":result",
+        ":small_lm",
         ":topic_memory",
         "//base:clock",
         "//base:file_util",

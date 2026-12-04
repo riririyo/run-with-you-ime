@@ -50,6 +50,7 @@ jobs:
             //rewriter:kana_helpers_test \
             //base:sakiyomi_update_test \
             //prediction:zero_query_decoder_test \
+            //prediction:small_lm_test \
             //prediction:dictionary_predictor_test \
             //prediction:predictor_test \
             //session:run_with_you_session_test \

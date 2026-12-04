@@ -27,6 +27,8 @@
 // (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+#include "prediction/continuation_decoder.h"
+#include "prediction/small_lm.h"
 #include "prediction/dictionary_predictor.h"
 
 #include <algorithm>
@@ -36,6 +38,7 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -207,6 +210,7 @@ void DictionaryPredictor::RewriteResultsForPrediction(
   }
 
   MaybeBoostTopicCandidates(request, results);
+  MaybeBoostSmallLmCandidates(request, results);
   MaybeFixRealtimeTopCost(request, results);
   RemoveMissSpelledCandidates(request, results);
 }
@@ -229,6 +233,37 @@ void DictionaryPredictor::MaybeBoostTopicCandidates(
     if (it == boost.end()) continue;
     result.cost -= static_cast<int>(ContinuationDecoder::kMaxTopicCostBonus *
                                     std::min(1.0, it->second));
+  }
+}
+
+// Run with you, small AI (opt-in): candidates that are a beginning of what the
+// small language model expects next get a cost bonus (at most 300) while kana
+// are typed. The model is asked in the background; if its answer is not there
+// yet, nothing changes for this key.
+void DictionaryPredictor::MaybeBoostSmallLmCandidates(
+    const ConversionRequest& request, absl::Span<Result> results) const {
+  SmallLm& lm = SmallLm::Global();
+  lm.Configure(request.config().run_with_you_small_lm());
+  if (!request.config().run_with_you_small_lm() ||
+      !request.config().run_with_you_continuation() ||
+      request.key().empty() || request.incognito_mode() ||
+      request.context().is_private_input() ||
+      ContinuationDecoder::IsSuppressedField(request) || !lm.IsActive()) {
+    return;
+  }
+  const std::string preceding = ContinuationDecoder::PrecedingTextOf(request);
+  if (preceding.empty()) return;
+  const std::string context = SmallLm::NormalizeContext(preceding);
+  const std::optional<std::string> continuation = lm.Lookup(context);
+  if (!continuation.has_value()) {
+    lm.RequestAsync(context);
+    return;
+  }
+  for (Result& result : results) {
+    if (result.cost >= Result::kInvalidCost) continue;
+    if (ContinuationDecoder::InChain(result.value)) continue;
+    const int bonus = SmallLm::CostBonus(result.value, *continuation, preceding);
+    if (bonus > 0) result.cost -= bonus;
   }
 }
 

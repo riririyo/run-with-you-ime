@@ -77,6 +77,8 @@
 #include "config/config_handler.h"
 #include "data_manager/oss/oss_data_manager.h"
 #include "engine/engine.h"
+#include "evaluation/sakiyomi/small_lm_http_backend.h"
+#include "prediction/small_lm.h"
 #include "prediction/topic_memory.h"
 #include "protocol/candidate_window.pb.h"
 #include "protocol/commands.pb.h"
@@ -92,6 +94,8 @@ ABSL_FLAG(std::string, pass, "observe", "observe | take | chain");
 ABSL_FLAG(int32_t, limit, 0, "Use only the first N conversations (0 = all)");
 ABSL_FLAG(std::string, out, "", "Append one result line (key=value) here");
 ABSL_FLAG(bool, verbose, false, "Print every observation");
+ABSL_FLAG(int32_t, small_lm_port, 0,
+          "Port of a llama-server running the small model (config all_ai)");
 
 namespace mozc {
 namespace {
@@ -252,6 +256,22 @@ class Evaluator {
     config.set_use_live_conversion(true);
     config.set_use_zenz_live_correction(false);
     const bool on = config_name_ != "off";
+    if (config_name_ == "all_ai") {
+      // The small model through a local llama-server, asked inline (the
+      // harness types much faster than a person, so an asynchronous answer
+      // would never be there at the next key).
+      const int port = absl::GetFlag(FLAGS_small_lm_port);
+      auto backend = std::make_shared<SmallLmHttpBackend>(port);
+      if (port <= 0 || !backend->IsAvailable()) {
+        std::cerr << "small model server is not available\n";
+        return false;
+      }
+      prediction::SmallLm& lm = prediction::SmallLm::Global();
+      lm.SetBackend(backend);
+      lm.SetSynchronousForTesting(true);
+      lm.SetAutoStopDisabledForTesting(true);
+      config.set_run_with_you_small_lm(true);
+    }
     request.set_zero_query_suggestion(on);
     config.set_run_with_you_continuation(on);
     config.set_run_with_you_inline_completion(config_name_ != "cont" && on);

@@ -54,6 +54,7 @@
 #include "prediction/continuation_data.h"
 #include "prediction/continuation_user.h"
 #include "prediction/personal_memory.h"
+#include "prediction/small_lm.h"
 #include "prediction/result.h"
 #include "prediction/topic_memory.h"
 #include "protocol/commands.pb.h"
@@ -447,6 +448,16 @@ std::vector<Result> ContinuationDecoder::Decode(
   AppTone::MaybeLoadUserData();
   ContinuationUser::MaybeLoad();
 
+  // Small AI (opt-in): ask for the continuation of this text now, so that it
+  // is ready at the first typed kana. Never waits for the answer.
+  {
+    SmallLm& lm = SmallLm::Global();
+    lm.Configure(request.config().run_with_you_small_lm());
+    if (request.config().run_with_you_small_lm() && !request.incognito_mode() &&
+        !request.context().is_private_input() && lm.IsActive()) {
+      lm.RequestAsync(SmallLm::NormalizeContext(history));
+    }
+  }
   std::vector<Result> results;
   int wcost = kBaseWcost;
   ContinuationContext context = ContextOf(request.context());

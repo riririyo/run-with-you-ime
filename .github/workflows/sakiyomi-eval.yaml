@@ -58,6 +58,39 @@ jobs:
         working-directory: ./src
         run: bazelisk build -c opt //evaluation/sakiyomi:sakiyomi_eval
 
+      # Optional: the small AI model (release asset small-lm-v1, uploaded by
+      # hand) and a prebuilt llama.cpp server. Any failure here only means the
+      # all_ai configuration is skipped (the report says so).
+      - name: Small model server (optional)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          MODEL_URL=https://github.com/riririyo/run-with-you-ime/releases/download/small-lm-v1/llm-jp-3-150m-Q4_K_M.gguf
+          MODEL_SHA=64a2504b178000bdaa39217c35c583c5fd225387da2780dc6532771771119706
+          mkdir -p ../smalllm && cd ../smalllm
+          curl -fsSL -o model.gguf "$MODEL_URL" || { echo "small model asset not available (skipped)"; exit 0; }
+          echo "$MODEL_SHA  model.gguf" | sha256sum -c - || { echo "checksum mismatch (skipped)"; exit 0; }
+          ASSET=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/ggml-org/llama.cpp/releases/latest \
+            | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(next((a['browser_download_url'] for a in d['assets'] if 'bin-ubuntu-x64' in a['name'] and 'vulkan' not in a['name'] and 'rocm' not in a['name'] and 'openvino' not in a['name']), ''))")
+          [ -n "$ASSET" ] || { echo "no llama.cpp binary found (skipped)"; exit 0; }
+          curl -fsSL -o llama.pkg "$ASSET" || exit 0
+          mkdir -p llama && (tar -xzf llama.pkg -C llama 2>/dev/null || unzip -q llama.pkg -d llama)
+          SERVER=$(find llama -name llama-server -type f | head -1)
+          [ -n "$SERVER" ] || { echo "llama-server not in the package (skipped)"; exit 0; }
+          chmod +x "$SERVER"
+          (cd "$(dirname "$SERVER")" && LD_LIBRARY_PATH=. nohup ./llama-server -m "$OLDPWD/model.gguf" -t 4 -c 512 --host 127.0.0.1 --port 18099 --parallel 1 > "$OLDPWD/server.log" 2>&1 &)
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18099/health 2>/dev/null | grep -q ok; then
+              echo "SAKIYOMI_SMALL_LM_PORT=18099" >> $GITHUB_ENV
+              echo "small model server is up"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "small model server did not start (skipped)"; tail -5 server.log
+
       - name: Run the evaluation
         working-directory: ./src
         run: |

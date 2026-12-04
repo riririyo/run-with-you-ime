@@ -316,6 +316,11 @@ message Config {
   // zenz_live_correction_topic is empty; never in password / private /
   // non-prose fields or in applications turned off.
   optional bool run_with_you_zenz_topic = 1084 [default = true];
+  // sakiyomi tier (b): a small local language model (downloaded on request,
+  // not part of the installer) moves the candidates that agree with its guess
+  // of the next words up while kana are typed. Off by default; it stops by
+  // itself on a slow PC. See prediction/small_lm.h.
+  optional bool run_with_you_small_lm = 1085 [default = false];
 
   // The style of candidate selection shortcut.
   // Note that if the current Request has SpecialRomajiTable (== the keyevent

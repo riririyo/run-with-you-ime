@@ -149,6 +149,11 @@ class DictionaryPredictor : public PredictorInterface {
   void MaybeBoostTopicCandidates(const ConversionRequest& request,
                                  absl::Span<Result> results) const;
 
+  // Run with you (small AI, opt-in): bonus for candidates that agree with the
+  // small language model's guess of the next words.
+  void MaybeBoostSmallLmCandidates(const ConversionRequest& request,
+                                   absl::Span<Result> results) const;
+
   // Populate conversion costs to `results`.
   void RewriteResultsForPrediction(const ConversionRequest& request,
                                    absl::Span<Result> results) const;

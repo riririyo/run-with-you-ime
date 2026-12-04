@@ -11,7 +11,10 @@ exports_files(["data/eval_set.tsv"])
 
 mozc_cc_binary(
     name = "sakiyomi_eval",
-    srcs = ["sakiyomi_eval_main.cc"],
+    srcs = [
+        "sakiyomi_eval_main.cc",
+        "small_lm_http_backend.h",
+    ],
     tags = ["noandroid"],
     deps = [
         "//base:file_util",
@@ -22,6 +25,7 @@ mozc_cc_binary(
         "//config:config_handler",
         "//data_manager/oss:oss_data_manager",
         "//engine",
+        "//prediction:small_lm",
         "//prediction:topic_memory",
         "//protocol:candidate_window_cc_proto",
         "//protocol:commands_cc_proto",

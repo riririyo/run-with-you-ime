@@ -3,16 +3,31 @@
 # writes a markdown report. Usage (from src/):
 #   bazelisk build -c opt //evaluation/sakiyomi:sakiyomi_eval
 #   evaluation/sakiyomi/run_eval.sh [report.md] [configs...]
-# Default configurations: off cont all all_notopic.
+# Default configurations: off cont all all_notopic all_ai.
+# all_ai needs a llama-server with the small model: set SAKIYOMI_SMALL_LM_PORT;
+# without it (or if the server does not answer) that configuration is skipped.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 BIN=${SAKIYOMI_EVAL_BIN:-bazel-bin/evaluation/sakiyomi/sakiyomi_eval}
 SET=evaluation/sakiyomi/data/eval_set.tsv
 REPORT=${1:-sakiyomi_eval_report.md}
 shift || true
-CONFIGS=${*:-off cont all all_notopic}
+CONFIGS=${*:-off cont all all_notopic all_ai}
 RAW=$(mktemp)
 EXTRA=${SAKIYOMI_EVAL_EXTRA:-}
+SKIPPED=""
+KEEP=""
+for c in $CONFIGS; do
+  if [ "$c" = all_ai ]; then
+    if [ -z "${SAKIYOMI_SMALL_LM_PORT:-}" ]; then
+      SKIPPED="all_ai (no small model server)"
+      continue
+    fi
+    EXTRA="$EXTRA --small_lm_port=$SAKIYOMI_SMALL_LM_PORT"
+  fi
+  KEEP="$KEEP $c"
+done
+CONFIGS=$KEEP
 for c in $CONFIGS; do
   for p in observe take; do
     prof=$(mktemp -d)
@@ -29,5 +44,6 @@ for c in $CONFIGS; do
   rm -rf "$prof"
 done
 python3 -I evaluation/sakiyomi/make_report.py "$RAW" > "$REPORT"
+[ -n "$SKIPPED" ] && echo "Skipped: $SKIPPED" >> "$REPORT"
 cat "$REPORT"
 rm -f "$RAW"
