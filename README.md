@@ -1,3 +1,5 @@
+> **sakiyomi**（旧名 Run with you）は、このリポジトリで開発している Mozkey ベースの日本語入力です。リポジトリ名の run-with-you-ime は旧名に由来します。
+
 <p align="center">
   <img src="src/data/images/icon.svg" width="112" height="112" alt="Mozkey icon">
 </p>
