@@ -773,6 +773,9 @@ class Session {
   std::optional<TypoFixUndo> typo_fix_undo_;
   std::string pending_session_notice_;
   // sakiyomi: topic words for the Zenz prompt (see zenz_topic_hint.h).
+  void MarkZenzNamesKnownToUser(
+      absl::string_view left_context, absl::string_view right_context,
+      std::vector<ProtectedConversionSpan>* spans) const;
   std::string ZenzTopicFromMemory(absl::string_view left_context) const;
   bool SendCommandImpl(commands::Command* command);
 

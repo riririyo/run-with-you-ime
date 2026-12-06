@@ -1352,6 +1352,37 @@ TEST(ZenzAdoptionPolicyTest, RejectsDuplicateSystemNameInZenzOutput) {
   EXPECT_EQ(result.reason, "protected_system_proper_noun_not_preserved");
 }
 
+TEST(ZenzAdoptionPolicyTest, ReplacesUnknownNameFollowedByUnrelatedKanji) {
+  ZenzAdoptionPolicy policy;
+  ZenzAdoptionInput input;
+  input.key = "まじでにばんのさびまえだけいらん";
+  input.mozc_value = "マジでに番のサビ前田鶏卵";
+  input.zenz_value = "マジで2番のサビ前だけいらん";
+  ProtectedConversionSpan span = BuildSpan(
+      "まえだ", "前田", ProtectedConversionSpan::Tier::kSystemProperNoun, false);
+  span.source_value_offset = 24;
+  input.protected_spans = {span};
+  EXPECT_NE(policy.Decide(input).action, ZenzAdoptionResult::Action::kReject);
+  // A name the user has used stays protected.
+  input.protected_spans[0].known_to_user = true;
+  const ZenzAdoptionResult kept = policy.Decide(input);
+  EXPECT_EQ(kept.action, ZenzAdoptionResult::Action::kReject);
+  EXPECT_EQ(kept.reason, "protected_system_proper_noun_not_preserved");
+}
+
+TEST(ZenzAdoptionPolicyTest, KeepsNameFollowedByHonorific) {
+  ZenzAdoptionPolicy policy;
+  ZenzAdoptionInput input;
+  input.key = "まえださんがきた";
+  input.mozc_value = "前田さんが来た";
+  input.zenz_value = "前さんが来た";
+  ProtectedConversionSpan span = BuildSpan(
+      "まえだ", "前田", ProtectedConversionSpan::Tier::kSystemProperNoun, false);
+  span.source_value_offset = 0;
+  input.protected_spans = {span};
+  EXPECT_EQ(policy.Decide(input).action, ZenzAdoptionResult::Action::kReject);
+}
+
 TEST(ZenzAdoptionPolicyTest, ProtectsCompoundNameWhenNonExceptionEndingExists) {
   EXPECT_TRUE(ShouldProtectSystemProperNounReadings({"なら", "けん"}));
   EXPECT_TRUE(ShouldProtectSystemProperNounReadings({"さとう", "しょうじ"}));

@@ -1309,6 +1309,36 @@ MixedNumericAnchor CheckMixedNumericEdgeAnchors(
   return MixedNumericAnchor::kPreserved;
 }
 
+namespace {
+// True when the first character after the name is a kanji that does not look
+// like a name ending (a place / honorific / company ending), i.e. the name is
+// directly followed by an unrelated word.
+bool NameFollowedByUnrelatedKanji(absl::string_view mozc_value,
+                                  const ProtectedConversionSpan& span) {
+  const size_t end = span.source_value_offset + span.value.size();
+  if (end >= mozc_value.size()) return false;
+  const absl::string_view rest = mozc_value.substr(end);
+  // First code point (UTF-8, 3 bytes for the CJK ideographs).
+  if (rest.size() < 3) return false;
+  const unsigned char b0 = static_cast<unsigned char>(rest[0]);
+  const unsigned char b1 = static_cast<unsigned char>(rest[1]);
+  const unsigned char b2 = static_cast<unsigned char>(rest[2]);
+  if ((b0 & 0xF0) != 0xE0) return false;
+  const char32_t cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
+  if (cp < 0x4E00 || cp > 0x9FFF) return false;
+  constexpr absl::string_view kNameEndings[] = {
+      "市", "区", "町", "村", "郡", "都", "道", "府", "県", "駅", "氏", "君",
+      "様", "殿", "社", "家", "川", "山", "島", "橋", "丁", "先", "本", "支",
+      "商", "工", "大", "高", "中", "小", "学", "校", "院", "園", "会", "部",
+      "課", "長", "員", "医", "師", "屋", "堂", "寺", "神", "宮", "線", "口"};
+  const absl::string_view first = rest.substr(0, 3);
+  for (absl::string_view ending : kNameEndings) {
+    if (first == ending) return false;
+  }
+  return true;
+}
+}  // namespace
+
 ZenzAdoptionResult ZenzAdoptionPolicy::Decide(
     const ZenzAdoptionInput& input) const {
   std::string adopted_value(input.zenz_value);
@@ -1393,6 +1423,17 @@ ZenzAdoptionResult ZenzAdoptionPolicy::Decide(
       if (required_occurrences != 1 ||
           CountOccurrences(input.mozc_value, span.value) != 1 ||
           CountOccurrences(adopted_value, span.value) != 1) {
+        // sakiyomi: a name the user never used, followed in the Mozc result
+        // directly by an unrelated kanji word (前田|鶏卵), is an artefact of
+        // the conversion, not a name the user meant: let Zenz replace it.
+        if (required_occurrences == 1 && !span.known_to_user &&
+            !span.verified_personal_full_name &&
+            span.source_value_offset != std::string::npos &&
+            CountOccurrences(input.mozc_value, span.value) == 1 &&
+            CountOccurrences(adopted_value, span.value) == 0 &&
+            NameFollowedByUnrelatedKanji(input.mozc_value, span)) {
+          continue;
+        }
         ZenzAdoptionResult result;
         result.action = ZenzAdoptionResult::Action::kReject;
         result.value = std::string(input.mozc_value);

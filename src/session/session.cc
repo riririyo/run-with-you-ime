@@ -7718,6 +7718,8 @@ bool Session::MaybeScheduleZenzLiveCorrection(
   ZenzProtectedPromptInput protected_prompt_input;
   protected_prompt_input.key = live_conversion_key_;
   protected_prompt_input.protected_spans = live_conversion_protected_spans_;
+  MarkZenzNamesKnownToUser(left_context_for_prompt, right_context_for_prompt,
+                           &protected_prompt_input.protected_spans);
   ZenzProtectedPromptResult protected_prompt =
       zenz_adoption_policy_.ProtectPromptKey(protected_prompt_input);
   const bool proper_name_proxy_active = TryApplySingleVerifiedNameProxy(
@@ -12482,6 +12484,36 @@ std::string Session::ZenzTopicFromMemory(
   const int64_t now = prediction::ContinuationDecoder::NowSeconds();
   return BuildZenzTopicHint(
       prediction::TopicMemory::Global().Topics(now, 8, app), left_context);
+}
+
+// sakiyomi: a system proper noun the user has used (in the text around the
+// cursor, in the topic memory, or chosen before for this reading in this
+// application) stays protected from Zenz; any other one may be replaced when it
+// forms an implausible sequence (ZenzAdoptionPolicy::Decide).
+void Session::MarkZenzNamesKnownToUser(
+    absl::string_view left_context, absl::string_view right_context,
+    std::vector<ProtectedConversionSpan>* spans) const {
+  const std::string& app = context_->client_context().application_exe_name();
+  const int64_t now = prediction::ContinuationDecoder::NowSeconds();
+  const auto topics = prediction::TopicMemory::Global().Topics(now, 64, app);
+  const prediction::AppConversionMemory& memory =
+      prediction::AppConversionMemory::Global();
+  for (ProtectedConversionSpan& span : *spans) {
+    if (span.tier != ProtectedConversionSpan::Tier::kSystemProperNoun) continue;
+    bool known = absl::StrContains(left_context, span.value) ||
+                 absl::StrContains(right_context, span.value);
+    for (const auto& [word, weight] : topics) {
+      if (word == span.value || (!word.empty() && absl::StrContains(span.value, word))) {
+        known = true;
+      }
+    }
+    if (!known && !app.empty() && !span.key.empty() &&
+        memory.Preferred(prediction::AppTone::NormalizeExeName(app), span.key) ==
+            span.value) {
+      known = true;
+    }
+    span.known_to_user = known;
+  }
 }
 
 // sakiyomi: a "覚えました" notice prepared while this command committed

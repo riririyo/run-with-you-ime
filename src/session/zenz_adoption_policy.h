@@ -95,6 +95,13 @@ struct ProtectedConversionSpan {
   size_t source_key_offset = std::string::npos;
   bool verified_personal_full_name = false;
 
+  // sakiyomi: true when the user has used this name (it is in the text around
+  // the cursor, in the topic memory or chosen before for this reading in this
+  // application). Such a name stays protected. A system proper noun that is
+  // NOT known to the user may be replaced by Zenz when the sequence it forms in
+  // the Mozc result is implausible (see Decide()).
+  bool known_to_user = false;
+
   // Placeholder used only in the Zenz prompt.  When non-empty, the prompt key
   // contains this token instead of key, and the Zenz output is restored to
   // value before validation and adoption.
