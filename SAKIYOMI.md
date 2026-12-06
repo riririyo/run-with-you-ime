@@ -933,7 +933,14 @@ manual proxy, or the PAC script via `WinHttpGetProxyForUrl`), and a failure
 dialog offers "はい＝ブラウザで開く" (the releases page, via ShellExecute) next
 to the detail line (all three attempts are listed). The About dialog now says
 sakiyomi, the version, the build id and "Mozkey / Mozc をもとにしています"; the
-licence link and copyright lines are unchanged.
+licence link and copyright lines are unchanged. "Mozkey" no longer appears as the
+product in user-visible text: About dialog (title, name, one small line "本ソフトは
+Mozc / Mozkey（BSD-3）をもとにしています"), `GuiUtil::ProductName()` (window titles of the
+tools), settings dialog messages, roman-table editor texts, external dictionary
+dialog, dictionary tool messages, dictionary cost dialog, the file-properties
+product name, and the credits page title (copyright texts kept). Internal
+identifiers (CLSID, UpgradeCode, profile folder, exe names, registry keys) are
+unchanged.
 
 ### F. Owner feedback after D
 - Right-click on a candidate (conversion list, suggestions, next-word list):

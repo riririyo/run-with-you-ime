@@ -686,7 +686,7 @@ ConfigDialog::ConfigDialog()
   rwy_layout->setContentsMargins(12, 4, 12, 4);
   rwy_layout->setSpacing(8);
   run_with_you_enabled_ = new QCheckBox(
-      QStringLiteral("確定したあとに、続きの言葉を先に出す（オフなら通常のMozkeyと同じ）"),
+      QStringLiteral("確定したあとに、続きの言葉を先に出す（オフなら通常のsakiyomiと同じ）"),
       rwy_controls);
   rwy_layout->addWidget(run_with_you_enabled_);
   auto* rwy_note = new QLabel(
@@ -1310,7 +1310,7 @@ bool ConfigDialog::Update() {
   if (result == commands::Output::CONFIG_UPDATE_CONFLICT) {
     QMessageBox::warning(
         this, windowTitle(),
-        QStringLiteral("編集中に Mozkey の設定が更新されました。"
+        QStringLiteral("編集中に sakiyomi の設定が更新されました。"
                        "\n変更内容の上書きを防ぐため、設定画面を開き直してください。"));
     return false;
   }
@@ -8501,7 +8501,7 @@ void ShowEnglishExceptionsInfo(QWidget* parent) {
   info.resize(780, 610);
   auto* layout = new QVBoxLayout(&info);
   auto* guidance = new QLabel(QString::fromUtf8(
-      "Mozkey の英字表記辞書は、ローマ字入力中の特定の打鍵列を、"
+      "sakiyomi の英字表記辞書は、ローマ字入力中の特定の打鍵列を、"
       "ユーザーが指定した英字表記に結びつける機能です。\n\n"
       "英語と日本語のローマ字入力を完全に自動判別する機能ではありません。"
       "人名、一般的な日本語、独自のローマ字テーブルとの衝突もあり得ます。\n\n"
@@ -8528,7 +8528,7 @@ void ShowEnglishExceptionsInfo(QWidget* parent) {
   auto* prompt = new QPlainTextEdit(&info);
   prompt->setReadOnly(true);
   prompt->setPlainText(QString::fromUtf8(R"MOZKEYAI(
-Mozkey の英字表記辞書にインポートできる TSV ファイルを作成してください。
+sakiyomi の英字表記辞書にインポートできる TSV ファイルを作成してください。
 日本語のローマ字入力と英語表記の完全な自動判定はできません。
 短い略語・日本語入力の途中と衝突する語は必ず candidate としてください。
 UTF-8 TSV、先頭行は次の4列を実際のタブで区切ってください。

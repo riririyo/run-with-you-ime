@@ -107,7 +107,9 @@ AboutDialog::AboutDialog(QWidget *parent)
       QString::fromUtf8("sakiyomi ") + QLatin1String(version_info.c_str()) +
       QString::fromUtf8("  (build ") +
       QLatin1String(sakiyomi_update::CurrentBuildId()) +
-      QString::fromUtf8(")\nMozkey / Mozc をもとにしています");
+      QString::fromUtf8(")<br><small>本ソフトは Mozc / Mozkey（BSD-3）"
+                        "をもとにしています</small>");
+  version_label->setTextFormat(Qt::RichText);
   version_label->setText(about_text);
 #else
   version_label->setText(QLatin1String(version_info.c_str()));
