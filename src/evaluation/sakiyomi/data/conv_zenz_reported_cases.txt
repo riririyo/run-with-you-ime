@@ -1,0 +1,13 @@
+# sakiyomi conversion cases reported by the owner as wrong while typing (plus a
+# few of the same kind), written for this project (BSD-3-Clause). Same format as
+# conv_cases.txt. Used to measure Zenz on / off.
+
+@reported
+まじでにばんのさびまえだけいらん;マジで2番のサビ前だけいらん;まじで2番のサビ前だけいらん;マジで二番のサビ前だけいらん
+きりないっしょ;キリないっしょ;切りないっしょ
+こんとろーらーとどくの;コントローラー届くの
+さびまえにぎたーいれる;サビ前にギター入れる
+ここのこーどすすみすぎ;ここのコード進みすぎ
+あしたまでにでもおくる;明日までにデモ送る
+もうすこしべーすおおきくして;もう少しベース大きくして;もうちょっとベース大きくして
+まじでむりぽ;マジで無理ぽ

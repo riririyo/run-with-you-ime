@@ -1186,6 +1186,18 @@ mozc_cc_library(
     ],
 )
 
+# sakiyomi: Zenz outcome counters (reason codes only) for the About dialog.
+mozc_cc_library(
+    name = "zenz_stats",
+    srcs = ["zenz_stats.cc"],
+    hdrs = ["zenz_stats.h"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":file_util",
+        ":system_util",
+    ],
+)
+
 # sakiyomi stage 6: update check logic (no network, no Windows API).
 mozc_cc_library(
     name = "sakiyomi_update",

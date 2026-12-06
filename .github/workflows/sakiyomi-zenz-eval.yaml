@@ -1,0 +1,122 @@
+name: sakiyomi Zenz evaluation (Linux)
+
+# Builds llama-server (llama.cpp v0.7.0 + the repository's tokenizer patch, as
+# in src/zenz_runtime/llama_runtime.lock.json), runs zenz-v3.2-small on it and
+# measures kana -> kanji conversion with Zenz on and off. Report: job summary
+# and the artifact "sakiyomi-zenz-report".
+on:
+  push:
+    branches: ['sakiyomi-zenz*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zenz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Setup
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libibus-1.0-dev qt6-base-dev cmake
+          echo "ANDROID_NDK_HOME=" >> $GITHUB_ENV
+
+      - name: Cache bazel
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/bazel
+          key: bazel-linux-opt-eval-${{ hashFiles('src/MODULE.bazel', 'src/.bazelversion') }}
+
+      - name: Cache llama-server
+        id: llamacache
+        uses: actions/cache@v5
+        with:
+          path: ~/llama-server-bin
+          key: llama-server-v070-avx2-${{ hashFiles('src/mac/installer/zenz_runtime/patches/llama-vocab-gpt2-small-japanese-char.patch') }}
+
+      - name: Build llama-server (patched, as shipped)
+        if: steps.llamacache.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          git clone --branch v0.7.0 https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama"
+          cd "$RUNNER_TEMP/llama"
+          test "$(git rev-parse HEAD)" = 620d2225cc436ab0b001e3200e590e3b286ef9ab
+          git apply "$GITHUB_WORKSPACE/src/mac/installer/zenz_runtime/patches/llama-vocab-gpt2-small-japanese-char.patch"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_OPENMP=OFF -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON \
+            -DGGML_BLAS=OFF -DLLAMA_BUILD_COMMON=ON -DLLAMA_BUILD_SERVER=ON \
+            -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_UI=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_CURL=OFF
+          cmake --build build --target llama-server -j2
+          mkdir -p ~/llama-server-bin
+          cp build/bin/llama-server ~/llama-server-bin/
+
+      - name: Fetch the Zenz model
+        run: |
+          set -e
+          curl -fsSL -o "$RUNNER_TEMP/zenz.gguf" \
+            https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/c67e03e07d215c869f591b274c1631170d3e11fe/ggml-model-Q5_K_M.gguf
+          echo "29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673  $RUNNER_TEMP/zenz.gguf" | sha256sum -c -
+
+      - name: Start llama-server
+        run: |
+          nohup ~/llama-server-bin/llama-server -m "$RUNNER_TEMP/zenz.gguf" -c 256 -t 2 \
+            --parallel 1 --cache-ram 0 --host 127.0.0.1 --port 18100 > "$RUNNER_TEMP/llama.log" 2>&1 &
+          for i in $(seq 1 90); do
+            curl -fsS http://127.0.0.1:18100/health 2>/dev/null | grep -q ok && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18100/health || { tail -30 "$RUNNER_TEMP/llama.log"; exit 1; }
+          # smoke test: the model must answer in the Zenz format
+          curl -sS http://127.0.0.1:18100/completion -d '{"prompt":"コンニチハ","n_predict":16,"temperature":0}' | head -c 400
+
+      - name: Prepare dictionary
+        run: |
+          if pwsh -NoProfile -File tools/dictionary/prepare_daily_dictionary.ps1 > ../dict.log 2>&1; then
+            echo "SAKIYOMI_DICT=daily" >> $GITHUB_ENV
+          else
+            git checkout -- src/data
+            sed -i 's#//data/dictionary_koyasi:mozcdic_ut_daily_local#//data/dictionary_koyasi:mozcdic_ut_sample#' src/data/dictionary_oss/BUILD.bazel
+            echo "SAKIYOMI_DICT=sample" >> $GITHUB_ENV
+          fi
+
+      - name: Build the harness
+        working-directory: ./src
+        run: bazelisk build -c opt //evaluation/sakiyomi:sakiyomi_eval
+
+      - name: Fetch AJIMEE-Bench (measurement only)
+        continue-on-error: true
+        run: |
+          git clone --depth 1 https://github.com/azooKey/AJIMEE-Bench "$RUNNER_TEMP/ajimee"
+          python3 -I src/evaluation/sakiyomi/make_conv_set.py ajimee "$RUNNER_TEMP/ajimee" "$RUNNER_TEMP/ajimee_set.tsv"
+          echo "SAKIYOMI_AJIMEE_SET=$RUNNER_TEMP/ajimee_set.tsv" >> $GITHUB_ENV
+
+      - name: Run Zenz on / off
+        working-directory: ./src
+        env:
+          SAKIYOMI_ZENZ_PORT: "18100"
+        run: |
+          evaluation/sakiyomi/run_zenz_eval.sh ../sakiyomi_zenz_report.md
+          echo "Dictionary: ${SAKIYOMI_DICT}" >> ../sakiyomi_zenz_report.md
+          cat ../sakiyomi_zenz_report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sakiyomi-zenz-report
+          path: |
+            sakiyomi_zenz_report.md
+            ${{ runner.temp }}/llama.log

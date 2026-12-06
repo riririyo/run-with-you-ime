@@ -33,6 +33,7 @@ mozc_cc_binary(
         "//protocol:config_cc_proto",
         "//session",
         "//session:session_handler",
+        "//zenz_scorer:llama_http_client",
         "@com_google_absl//absl/flags:flag",
         "@com_google_absl//absl/strings",
         "@com_google_absl//absl/strings:str_format",

@@ -40,6 +40,15 @@
 #include "base/sakiyomi_update.h"
 #include "base/system_util.h"
 #include "base/version.h"
+#include "base/zenz_stats.h"
+#include "config/config_handler.h"
+#include "protocol/config.pb.h"
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include "gui/base/util.h"
 
 namespace mozc {
@@ -81,6 +90,57 @@ QString ReplaceString(const QString &str) {
   return replaced;
 }
 
+// sakiyomi: a line that says whether the Zenz correction can run, and if not,
+// why. It checks the installed files, the settings and whether the scorer
+// process is up (it starts on the first conversion, so "waiting" is normal).
+QString ZenzStatusLine() {
+#ifdef _WIN32
+  const std::shared_ptr<const config::Config> config =
+      config::ConfigHandler::GetSharedConfig();
+  const std::string dir = SystemUtil::GetServerDirectory();
+  const auto exists = [&](const char *name) {
+    return FileUtil::FileExists(FileUtil::JoinPath(dir, name)).ok();
+  };
+  QString state;
+  if (!config->use_zenz_live_correction()) {
+    state = QString::fromUtf8("停止（設定でオフ）");
+  } else if (!config->use_live_conversion()) {
+    state = QString::fromUtf8("停止（ライブ変換がオフ）");
+  } else if (!exists("mozc_zenz_scorer.exe")) {
+    state = QString::fromUtf8("停止（mozc_zenz_scorer.exe が見つかりません）");
+  } else if (!exists("llama-server.exe")) {
+    state = QString::fromUtf8("停止（llama-server.exe が見つかりません）");
+  } else if (!exists("models\\zenz-v3.2-small-Q5_K_M.gguf")) {
+    state = QString::fromUtf8("停止（モデルファイルが見つかりません）");
+  } else if (::WaitNamedPipeW(L"\\\\.\\pipe\\mozc_zenz_scorer", 0) ||
+             ::GetLastError() == ERROR_SEM_TIMEOUT) {
+    state = QString::fromUtf8("動作中（スコアラーに接続できます）");
+  } else {
+    state = QString::fromUtf8("待機中（最初の変換で起動します）");
+  }
+  // Why Zenz did or did not change a conversion (counts of reason codes
+  // since the IME process started; no typed text).
+  QString counts;
+  const std::string summary = zenz_stats::ReadSummary();
+  if (!summary.empty()) {
+    int shown = 0;
+    size_t pos = 0;
+    while (pos < summary.size() && shown < 4) {
+      size_t nl = summary.find('\n', pos);
+      if (nl == std::string::npos) nl = summary.size();
+      counts += QString::fromUtf8(shown == 0 ? " / 直近の結果: " : ", ") +
+                QString::fromUtf8(summary.substr(pos, nl - pos).c_str());
+      pos = nl + 1;
+      ++shown;
+    }
+  }
+  return QString::fromUtf8("<br><small>Zenz: ") + state + counts +
+         QString::fromUtf8("</small>");
+#else
+  return QString();
+#endif
+}
+
 void SetLabelText(QLabel *label) {
   label->setText(ReplaceString(label->text()));
 }
@@ -108,7 +168,8 @@ AboutDialog::AboutDialog(QWidget *parent)
       QString::fromUtf8("  (build ") +
       QLatin1String(sakiyomi_update::CurrentBuildId()) +
       QString::fromUtf8(")<br><small>本ソフトは Mozc / Mozkey（BSD-3）"
-                        "をもとにしています</small>");
+                        "をもとにしています</small>") +
+      ZenzStatusLine();
   version_label->setTextFormat(Qt::RichText);
   version_label->setText(about_text);
 #else

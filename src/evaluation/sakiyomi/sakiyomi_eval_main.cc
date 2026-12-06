@@ -85,8 +85,14 @@
 #include "protocol/candidate_window.pb.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
+#include <map>
+#include <mutex>
+#include <thread>
 #include "session/session.h"
 #include "session/session_handler.h"
+#include "session/zenz_client_factory.h"
+#include "session/zenz_live_corrector.h"
+#include "zenz_scorer/llama_http_client.h"
 
 ABSL_FLAG(std::string, eval_set, "", "eval_set.tsv");
 ABSL_FLAG(std::string, profile, "", "Fresh user profile directory");
@@ -110,6 +116,11 @@ ABSL_FLAG(int32_t, nv_delta, -1,
            "Evaluation: noun -> verb transition discount (-1 = default)");
 ABSL_FLAG(int32_t, nn_penalty, -1,
            "Evaluation: person name -> noun transition penalty (-1 = default)");
+ABSL_FLAG(int32_t, zenz_port, 0,
+          "Port of a llama-server running zenz-v3.2-small (configs zenz*, "
+          "off_zenz)");
+ABSL_FLAG(int32_t, zenz_timeout_ms, 180,
+          "Timeout of one Zenz request (the IME default is 180)");
 ABSL_FLAG(std::string, tag, "", "Label written into the result line");
 
 namespace mozc {
@@ -311,6 +322,72 @@ std::string PreeditValue(const commands::Output& output) {
   return out;
 }
 
+// Zenz through a plain llama-server on 127.0.0.1 (harness only; the IME on
+// Windows reaches the same model through the scorer's named pipe). It sends the
+// same prompt and the same request body as the scorer does.
+struct ZenzTally {
+  std::mutex mu;
+  std::vector<double> latency_ms;
+  int requests = 0;
+  int ok = 0;
+  int timeouts = 0;
+  int errors = 0;
+  std::map<std::string, int> reasons;  // session-level outcome per case
+};
+ZenzTally& Tally() {
+  static ZenzTally t;
+  return t;
+}
+
+class ZenzHttpClient : public session::ZenzClient {
+ public:
+  ZenzHttpClient(int port, uint32_t timeout_ms)
+      : port_(port), timeout_ms_(timeout_ms) {}
+  bool IsAvailable() const override { return port_ > 0; }
+  session::ZenzLiveResponse Convert(
+      const session::ZenzLiveRequest& request) override {
+    zenz_scorer::LlamaHttpCompletionRequest r;
+    r.port = port_;
+    r.n_predict = 64;
+    r.timeout_msec = timeout_ms_;
+    r.max_output_chars = request.max_output_chars;
+    r.prompt = request.prompt;
+    const auto t0 = std::chrono::steady_clock::now();
+    const zenz_scorer::LlamaHttpCompletionResponse resp =
+        zenz_scorer::PostLlamaHttpCompletion(r);
+    const double ms = std::chrono::duration<double, std::milli>(
+                          std::chrono::steady_clock::now() - t0)
+                          .count();
+    session::ZenzLiveResponse out;
+    out.generation = request.generation;
+    out.key = request.key;
+    out.debug = resp.debug;
+    ZenzTally& t = Tally();
+    std::lock_guard<std::mutex> lock(t.mu);
+    ++t.requests;
+    t.latency_ms.push_back(ms);
+    switch (resp.status) {
+      case zenz_scorer::LlamaHttpCompletionStatus::kOk:
+        out.ok = true;
+        out.value = resp.value;
+        ++t.ok;
+        break;
+      case zenz_scorer::LlamaHttpCompletionStatus::kTimeout:
+        out.timeout = true;
+        ++t.timeouts;
+        break;
+      default:
+        ++t.errors;
+        break;
+    }
+    return out;
+  }
+
+ private:
+  int port_;
+  uint32_t timeout_ms_;
+};
+
 struct Cand {
   std::string value;
   int id = 0;
@@ -354,7 +431,28 @@ class Evaluator {
     // here (no llama-server), so its live correction is off in every
     // configuration; nothing else of Zenz is touched.
     config.set_use_live_conversion(true);
-    config.set_use_zenz_live_correction(false);
+    // zenz*, off_zenz: Zenz on, through a llama-server (see ZenzHttpClient).
+    zenz_ = config_name_ == "zenz" || config_name_ == "zenz_notopic" ||
+            config_name_ == "off_zenz";
+    config.set_use_zenz_live_correction(zenz_);
+    if (zenz_) {
+      const int zport = absl::GetFlag(FLAGS_zenz_port);
+      if (zport <= 0) {
+        std::cerr << "zenz server port missing (--zenz_port)\n";
+        setup_failed_ = true;
+        return;
+      }
+      const uint32_t tmo = static_cast<uint32_t>(
+          std::max(50, absl::GetFlag(FLAGS_zenz_timeout_ms)));
+      session::SetZenzClientFactoryOverrideForTesting(
+          [zport, tmo]() -> std::unique_ptr<session::ZenzClient> {
+            return std::make_unique<ZenzHttpClient>(zport, tmo);
+          });
+      config.set_zenz_live_correction_timeout_msec(tmo);
+      if (config_name_ == "zenz_notopic") {
+        config.set_run_with_you_zenz_topic(false);
+      }
+    }
     // "all_s5": the same as "all" with five suggestions (the Windows default).
     shown_ = config_name_ == "all_s5" ? 5 : 3;
     config.set_suggestions_size(shown_);
@@ -363,7 +461,7 @@ class Evaluator {
       // Conversion accuracy: nothing learned from earlier cases.
       config.set_history_learning_level(config::Config::READ_ONLY);
     }
-    const bool on = config_name_ != "off";
+    const bool on = config_name_ != "off" && config_name_ != "off_zenz";
     // all_live1..3: the live conversion confidence rule at that level.
     if (absl::StartsWith(config_name_, "all_live") && config_name_.size() == 9) {
       config.set_run_with_you_live_confidence(config_name_[8] - '0');
@@ -422,7 +520,9 @@ class Evaluator {
       app_ = "notepad.exe";
       last_output_.Clear();
       commands::Output out;
-      for (const char ch : c.romaji) out = SendChar(ch);
+      for (size_t k = 0; k < c.romaji.size(); ++k) {
+        out = SendChar(c.romaji[k], zenz_ && k + 1 == c.romaji.size());
+      }
       const std::string live = PreeditValue(out);
       commands::Command conv;
       FillContext(&conv);
@@ -541,6 +641,43 @@ class Evaluator {
 
   // Runs the delayed callbacks (live conversion) the way the client does
   // after a pause.
+  // With settle_zenz (last key of a conversion case, Zenz configurations) the
+  // Zenz start / poll callbacks are followed until the correction is decided,
+  // as a client does after a pause. The outcome goes to the tally.
+  void SettleZenz(commands::Command* cmd) {
+    for (int i = 0; i < 4000; ++i) {
+      if (!cmd->output().has_callback() ||
+          !cmd->output().callback().has_session_command()) {
+        break;
+      }
+      const commands::SessionCommand sc =
+          cmd->output().callback().session_command();
+      if (sc.type() != commands::SessionCommand::APPLY_ZENZ_LIVE_CORRECTION &&
+          sc.type() != commands::SessionCommand::APPLY_LIVE_CONVERSION) {
+        break;
+      }
+      commands::Command cb;
+      cb.mutable_input()->set_type(commands::Input::SEND_COMMAND);
+      *cb.mutable_input()->mutable_command() = sc;
+      FillContext(&cb);
+      session_->SendCommand(&cb);
+      if (!cb.output().has_preedit() && !cb.output().has_result()) break;
+      *cmd = cb;
+      if (sc.type() == commands::SessionCommand::APPLY_ZENZ_LIVE_CORRECTION) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+    }
+    ZenzTally& t = Tally();
+    std::lock_guard<std::mutex> lock(t.mu);
+    const commands::Output& o = cmd->output();
+    std::string reason = o.zenz_live_correction_applied() ? "applied"
+                         : o.zenz_live_correction_pending()
+                             ? "still_pending"
+                             : o.zenz_live_correction_debug();
+    if (reason.empty()) reason = "no_zenz_step";
+    ++t.reasons[reason];
+  }
+
   void RunCallbacks(commands::Command* cmd) {
     for (int i = 0; i < 4; ++i) {
       if (!cmd->output().has_callback() ||
@@ -563,7 +700,7 @@ class Evaluator {
     }
   }
 
-  commands::Output SendChar(char c) {
+  commands::Output SendChar(char c, bool settle_zenz = false) {
     commands::Command cmd;
     cmd.mutable_input()->set_type(commands::Input::SEND_KEY);
     cmd.mutable_input()->mutable_key()->set_key_code(
@@ -574,6 +711,7 @@ class Evaluator {
     Latencies("key").push_back(
         std::chrono::duration<double, std::micro>(SteadyClock::now() - t0).count());
     RunCallbacks(&cmd);
+    if (settle_zenz) SettleZenz(&cmd);
     return cmd.output();
   }
 
@@ -1089,6 +1227,7 @@ class Evaluator {
 
   int shown_ = 3;
   bool setup_failed_ = false;
+  bool zenz_ = false;
   std::string config_name_;
   std::string pass_;
   std::unique_ptr<SessionHandler> handler_;
@@ -1173,6 +1312,25 @@ int main(int argc, char** argv) {
                       " exact=", mozc::Pct(st.exact, st.n),
                       " live_exact=", mozc::Pct(st.live_exact, st.n),
                       " cer=", mozc::Pct(st.edits, st.ref_chars), "\n");
+    }
+    {
+      mozc::ZenzTally& zt = mozc::Tally();
+      if (zt.requests > 0 || config.find("zenz") != std::string::npos) {
+        absl::StrAppend(
+            &text, "config=", config, " pass=zenzstat set=", set_name,
+            " requests=", zt.requests, " ok=", zt.ok,
+            " timeouts=", zt.timeouts, " errors=", zt.errors,
+            " lat_med_ms=",
+            absl::StrFormat("%.0f", mozc::Percentile(zt.latency_ms, 0.5)),
+            " lat_p95_ms=",
+            absl::StrFormat("%.0f", mozc::Percentile(zt.latency_ms, 0.95)),
+            "\n");
+        for (const auto& [reason, n] : zt.reasons) {
+          absl::StrAppend(&text, "config=", config,
+                          " pass=zenzreason set=", set_name, " reason=",
+                          reason, " n=", n, "\n");
+        }
+      }
     }
     std::cout << "SAKIYOMI_CONV " << text << std::flush;
     if (!out_path.empty()) {

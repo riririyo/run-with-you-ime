@@ -23,6 +23,7 @@ mozc_cc_library(
     name = "llama_http_client",
     srcs = ["llama_http_client.cc"],
     hdrs = ["llama_http_client.h"],
+    visibility = ["//evaluation/sakiyomi:__pkg__"],
     target_compatible_with = select({
         "@platforms//os:linux": [],
         "@platforms//os:macos": [],

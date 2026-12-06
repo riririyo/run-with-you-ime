@@ -73,6 +73,7 @@
 #include "session/keymap.h"
 #include "session/vertical_writing_key_transform.h"
 #include "session/zenz_client_context.h"
+#include "base/zenz_stats.h"
 #include "session/zenz_client_factory.h"
 #include "session/zenz_context_assembler.h"
 #include "session/zenz_prompt_builder.h"
@@ -7983,6 +7984,7 @@ bool Session::OutputCurrentLiveConversionWithZenzPending(
 bool Session::OutputCurrentLiveConversionAfterZenzStop(
     commands::Command* command,
     absl::string_view debug) {
+  zenz_stats::Record(std::string(debug));
   command->mutable_output()->set_consumed(true);
 
   if (live_conversion_active_ && context_->state() == ImeContext::CONVERSION) {
@@ -8550,6 +8552,7 @@ bool Session::ApplyZenzLiveCorrectionResult(
   }
   ClearDeferredZenzLivePresentation();
 
+  zenz_stats::Record("applied");
   return OutputZenzLiveCorrection(zenz_value, command);
 }
 

@@ -11,13 +11,22 @@ Included as:
   models/zenz-v3.2-small-Q5_K_M.gguf
 
 License:
-  Apache License 2.0
+  Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+  https://creativecommons.org/licenses/by-sa/4.0/
+  (legal code: https://creativecommons.org/licenses/by-sa/4.0/legalcode)
+
+Author:
+  Keita Miwa (Hugging Face: Miwa-Keita)
 
 Source commit observed:
   c67e03e
 
 Notes:
-  Distributed without modification except for file placement, file naming, and packaging into the MSI installer.
+  The model is shipped unmodified (same weights), as a separate file that is
+  not combined with the program code. Only the file was renamed and placed in
+  the installer package; no changes were made to its content. Distributed into the MSI installer.
 
-Required license file:
-  Apache-2.0.txt
+License note:
+  The model is licensed under CC BY-SA 4.0 (the Hugging Face page lists
+  cc-by-sa-4.0). Earlier copies of this notice said Apache License 2.0; that
+  was wrong. Apache-2.0.txt is still shipped for other components.

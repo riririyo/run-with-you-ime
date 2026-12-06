@@ -1,6 +1,8 @@
 #include "session/zenz_client_factory.h"
 
 #include <chrono>
+#include <functional>
+#include <utility>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -150,7 +152,20 @@ std::unique_ptr<ZenzClient> CreateLinuxZenzClientForTest(
 }  // namespace internal
 #endif  // __linux__ && !__ANDROID__
 
+namespace {
+std::function<std::unique_ptr<ZenzClient>()>& FactoryOverride() {
+  static std::function<std::unique_ptr<ZenzClient>()> f;
+  return f;
+}
+}  // namespace
+
+void SetZenzClientFactoryOverrideForTesting(
+    std::function<std::unique_ptr<ZenzClient>()> factory) {
+  FactoryOverride() = std::move(factory);
+}
+
 std::unique_ptr<ZenzClient> CreateZenzClient() {
+  if (FactoryOverride()) return FactoryOverride()();
 #if defined(__APPLE__) && TARGET_OS_OSX
   return std::make_unique<ZenzUnixSocketClient>(
       ::mozc::zenz::GetZenzUnixSocketPath(), &LaunchMacZenzScorer);

@@ -1,6 +1,7 @@
 #ifndef MOZC_SESSION_ZENZ_CLIENT_FACTORY_H_
 #define MOZC_SESSION_ZENZ_CLIENT_FACTORY_H_
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -24,6 +25,12 @@ class ZenzClient;
 // Unix-domain socket client with a fixed-path, persistent-thread scorer
 // launcher. Other platforms retain the unavailable named-pipe fallback.
 std::unique_ptr<ZenzClient> CreateZenzClient();
+
+// sakiyomi evaluation harness only: replaces the transport (the harness talks
+// to a llama-server directly). Never called by the product; with no override
+// set, CreateZenzClient behaves exactly as before.
+void SetZenzClientFactoryOverrideForTesting(
+    std::function<std::unique_ptr<ZenzClient>()> factory);
 
 #if defined(__linux__) && !defined(__ANDROID__)
 namespace internal {

@@ -86,8 +86,11 @@ mozc_cc_qt_library(
         "//base:system_util",
         "//base:util",
         "//base:version",
+        "//base:zenz_stats",
+        "//config:config_handler",
         "//gui/base:gui_base",
         "//gui/base:singleton_window_helper",
+        "//protocol:config_cc_proto",
     ],
 )
 

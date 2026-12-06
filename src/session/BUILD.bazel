@@ -233,6 +233,7 @@ mozc_cc_library(
         "//base:clock",
         "//base:small_lm_model",
         "//base:util",
+        "//base:zenz_stats",
         "//composer",
         "//composer:english_input_exceptions",
         "//composer:key_event_util",
