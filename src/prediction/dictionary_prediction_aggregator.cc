@@ -66,6 +66,7 @@
 #include "prediction/realtime_decoder.h"
 #include "prediction/result.h"
 #include "prediction/result_filter.h"
+#include "prediction/romaji_gate.h"
 #include "prediction/single_kanji_decoder.h"
 #include "protocol/commands.pb.h"
 #include "request/conversion_request.h"
@@ -251,6 +252,11 @@ std::vector<Result> DictionaryPredictionAggregator::AggregateResultsForDesktop(
     AggregateBigram(request, &results);
   }
 
+  // sakiyomi: "me-rumitekure" typed in alphanumeric composition.
+  if (request_util::IsLatinInputMode(request)) {
+    AggregateJapaneseFromRomaji(request, &results);
+  }
+
   return results;
 }
 
@@ -277,7 +283,6 @@ std::vector<Result> DictionaryPredictionAggregator::
     // composition spellchecker has already fixed them.
     ConversionRequest::Options options = request.options();
     options.kana_modifier_insensitive_conversion = false;
-    options.use_already_typing_corrected_key = true;
 
     // Populates all information, e.g., history segments, from `request`,
     // and overrides the options and key.
@@ -422,6 +427,48 @@ void DictionaryPredictionAggregator::AggregateUnigramForHandwriting(
 void DictionaryPredictionAggregator::AggregateBigram(
     const ConversionRequest& request, std::vector<Result>* results) const {
   dictionary_decoder_.AggregateBigram(request, results);
+}
+
+void DictionaryPredictionAggregator::AggregateJapaneseFromRomaji(
+    const ConversionRequest& request, std::vector<Result>* results) const {
+  DCHECK(results);
+  if (request.request_type() == ConversionRequest::CONVERSION ||
+      request.IsZeroQuerySuggestion()) {
+    return;
+  }
+  const absl::string_view typed = request.key();
+  std::string kana;
+  if (!RomajiToKanaStrict(typed, request.request(), request.config(), &kana)) {
+    return;
+  }
+  // A known English word stays English.
+  std::string lower(typed);
+  Util::LowerString(&lower);
+  if (modules_.GetDictionary().HasKey(lower)) return;
+
+  ConversionRequest::Options options = request.options();
+  options.kana_modifier_insensitive_conversion = false;
+  const ConversionRequest kana_request =
+      ConversionRequestBuilder()
+          .SetConversionRequestView(request)
+          .SetOptions(std::move(options))
+          .SetKey(kana)
+          .Build();
+  int max_cost = 0;
+  for (const Result& r : *results) max_cost = std::max(max_cost, r.cost);
+  std::vector<Result> found;
+  AggregateRealtime(kana_request, 1,
+                    /* insert_realtime_top_from_actual_converter= */ false,
+                    &found);
+  for (Result& result : found) {
+    if (result.value == typed || result.value.empty()) continue;
+    result.key = std::string(typed);
+    result.attributes |= converter::Attribute::NO_LEARNING;
+    // Always behind whatever English candidates exist.
+    result.cost = max_cost + 1000;
+    result.wcost = max_cost + 1000;
+    results->push_back(std::move(result));
+  }
 }
 
 void DictionaryPredictionAggregator::AggregateEnglish(

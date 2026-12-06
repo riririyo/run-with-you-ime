@@ -127,6 +127,11 @@ class DictionaryPredictionAggregator
                           std::vector<Result>* results) const;
 
   // Aggregate English candidates from English dictionary.
+  // sakiyomi: alphanumeric composition that is, as a whole, clean Japanese
+  // romaji ("me-rumitekure"): the conversion of its reading as an extra
+  // candidate. Never the default; the typed text is what Enter commits.
+  void AggregateJapaneseFromRomaji(const ConversionRequest& request,
+                                   std::vector<Result>* results) const;
   void AggregateEnglish(const ConversionRequest& request,
                         std::vector<Result>* results) const;
 

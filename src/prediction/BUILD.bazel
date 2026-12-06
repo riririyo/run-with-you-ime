@@ -346,6 +346,7 @@ mozc_cc_library(
         ":realtime_decoder",
         ":result",
         ":result_filter",
+        ":romaji_gate",
         ":single_kanji_decoder",
         ":zero_query_decoder",
         "//base:japanese_util",
@@ -751,6 +752,35 @@ mozc_py_binary(
     deps = [
         ":gen_zero_query_util",
         "//build_tools:code_generator_util",
+    ],
+)
+
+mozc_cc_library(
+    name = "romaji_gate",
+    srcs = ["romaji_gate.cc"],
+    hdrs = ["romaji_gate.h"],
+    deps = [
+        "//base:util",
+        "//composer",
+        "//composer:table",
+        "//protocol:config_cc_proto",
+        "//protocol:commands_cc_proto",
+        "//transliteration",
+        "@com_google_absl//absl/base:no_destructor",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+mozc_cc_test(
+    name = "romaji_gate_test",
+    size = "small",
+    srcs = ["romaji_gate_test.cc"],
+    deps = [
+        ":romaji_gate",
+        "//protocol:config_cc_proto",
+        "//config:config_handler",
+        "//protocol:commands_cc_proto",
+        "//testing:gunit_main",
     ],
 )
 
