@@ -1048,6 +1048,25 @@ anything else are never touched.
   fixes, 0 false corrections on the 300 clean sentences. The 3 misses are by
   design (typo in the last two characters, or a phrase ending in "ん").
 
+## Japanese candidate for romaji typed in alphanumeric mode
+
+When composing in alphanumeric mode (Shift-started English, or half/full-width
+alphanumeric) and the whole typed text is clean Japanese romaji, for example
+`me-rumitekure`, the kana-kanji conversion of its reading ("メール見てくれ") is
+added as an extra, last candidate.
+
+- The typed text stays first and Enter commits it as typed ("i cant" stays).
+  Nothing is converted automatically. Pick the extra candidate with Tab / Down
+  (or Ctrl+N), then Enter.
+- Gate (`prediction/romaji_gate.*`, unit tested): only letters and `-`, 5 to 48
+  characters, every letter consumed by the romaji table (no leftover
+  consonant), and the lower-cased text is not a dictionary key (so English
+  words stay English).
+- Placed after all English results (cost above the maximum), NO_LEARNING.
+- InputScope handling and the Shift-started suggestion settings are unchanged.
+- Code: `AggregateJapaneseFromRomaji` in
+  `prediction/dictionary_prediction_aggregator.cc`.
+
 ## Data licenses
 `src/data/continuation/*.inc`: built from text written for this project (BSD-3-Clause)
 and the Japanese sentences of Tatoeba (CC BY 2.0 FR, attribution in
