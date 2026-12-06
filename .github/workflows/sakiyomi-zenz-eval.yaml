@@ -73,14 +73,14 @@ jobs:
       - name: Start llama-server
         run: |
           nohup ~/llama-server-bin/llama-server -m "$RUNNER_TEMP/zenz.gguf" -c 256 -t 2 \
-            --parallel 1 --cache-ram 0 --host 127.0.0.1 --port 18100 > "$RUNNER_TEMP/llama.log" 2>&1 &
+            --parallel 1 --cache-ram 0 --host 127.0.0.1 --port 18100 --api-key ci-zenz-key > "$RUNNER_TEMP/llama.log" 2>&1 &
           for i in $(seq 1 90); do
             curl -fsS http://127.0.0.1:18100/health 2>/dev/null | grep -q ok && break
             sleep 1
           done
           curl -fsS http://127.0.0.1:18100/health || { tail -30 "$RUNNER_TEMP/llama.log"; exit 1; }
           # smoke test: the model must answer in the Zenz format
-          curl -sS http://127.0.0.1:18100/completion -d '{"prompt":"コンニチハ","n_predict":16,"temperature":0}' | head -c 400
+          curl -sS -H 'Authorization: Bearer ci-zenz-key' http://127.0.0.1:18100/completion -d '{"prompt":"コンニチハ","n_predict":16,"temperature":0}' | head -c 400
 
       - name: Prepare dictionary
         run: |
@@ -107,6 +107,7 @@ jobs:
         working-directory: ./src
         env:
           SAKIYOMI_ZENZ_PORT: "18100"
+          SAKIYOMI_ZENZ_KEY: ci-zenz-key
         run: |
           evaluation/sakiyomi/run_zenz_eval.sh ../sakiyomi_zenz_report.md
           echo "Dictionary: ${SAKIYOMI_DICT}" >> ../sakiyomi_zenz_report.md

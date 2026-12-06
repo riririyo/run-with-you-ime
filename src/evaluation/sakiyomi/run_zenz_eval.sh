@@ -22,7 +22,7 @@ for c in all zenz zenz_notopic off_zenz; do
     name=${spec%%:*}; file=${spec#*:}
     prof=$(mktemp -d)
     "$BIN" --pass=conv --config="$c" --conv_set="$file" --conv_name="$name" \
-      --zenz_port="$PORT" --zenz_timeout_ms="${SAKIYOMI_ZENZ_TIMEOUT:-180}" \
+      --zenz_port="$PORT" --zenz_api_key="${SAKIYOMI_ZENZ_KEY:-}" --zenz_timeout_ms="${SAKIYOMI_ZENZ_TIMEOUT:-180}" \
       --profile="$prof" --out="$RAW" 2>/dev/null >/dev/null
     rm -rf "$prof"
   done
@@ -32,7 +32,7 @@ for spec in $SETS; do
   name=${spec%%:*}; file=${spec#*:}
   prof=$(mktemp -d)
   "$BIN" --pass=conv --config=zenz --conv_set="$file" --conv_name="$name" \
-    --zenz_port="$PORT" --zenz_timeout_ms=1000 --tag=timeout1000 \
+    --zenz_port="$PORT" --zenz_api_key="${SAKIYOMI_ZENZ_KEY:-}" --zenz_timeout_ms=1000 --tag=timeout1000 \
     --profile="$prof" --out="$RAW.t1000" 2>/dev/null >/dev/null
   rm -rf "$prof"
 done

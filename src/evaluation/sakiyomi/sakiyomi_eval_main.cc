@@ -119,6 +119,8 @@ ABSL_FLAG(int32_t, nn_penalty, -1,
 ABSL_FLAG(int32_t, zenz_port, 0,
           "Port of a llama-server running zenz-v3.2-small (configs zenz*, "
           "off_zenz)");
+ABSL_FLAG(std::string, zenz_api_key, "",
+          "API key the llama-server was started with (--api-key)");
 ABSL_FLAG(int32_t, zenz_timeout_ms, 180,
           "Timeout of one Zenz request (the IME default is 180)");
 ABSL_FLAG(std::string, tag, "", "Label written into the result line");
@@ -349,6 +351,7 @@ class ZenzHttpClient : public session::ZenzClient {
     zenz_scorer::LlamaHttpCompletionRequest r;
     r.port = port_;
     r.n_predict = 64;
+    r.api_key = absl::GetFlag(FLAGS_zenz_api_key);
     r.timeout_msec = timeout_ms_;
     r.max_output_chars = request.max_output_chars;
     r.prompt = request.prompt;
