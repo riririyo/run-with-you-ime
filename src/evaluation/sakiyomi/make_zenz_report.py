@@ -73,10 +73,11 @@ def main():
   shown = [f for f in flines if len(f) >= 8 and f[1] == "reported"]
   if shown:
     out.append("The reported sentences (expected / Space result / live):\n")
-    out.append("| config | expected | Space | live |")
-    out.append("|---|---|---|---|")
+    out.append("| config | expected | Space | live | Zenz outcome |")
+    out.append("|---|---|---|---|---|")
     for f in shown:
-      out.append("| %s | %s | %s | %s |" % (f[2], f[5], f[6], f[7].strip()))
+      out.append("| %s | %s | %s | %s | %s |" % (
+          f[2], f[5], f[6], f[7].strip(), f[8].strip() if len(f) > 8 else ""))
     out.append("")
   if rows_t:
     out.append("Zenz on with a 1000 ms timeout:\n")

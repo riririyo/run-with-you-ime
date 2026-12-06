@@ -522,6 +522,7 @@ class Evaluator {
       field_text_ = c.context;
       app_ = "notepad.exe";
       last_output_.Clear();
+      last_zenz_reason_.clear();
       commands::Output out;
       for (size_t k = 0; k < c.romaji.size(); ++k) {
         out = SendChar(c.romaji[k], zenz_ && k + 1 == c.romaji.size());
@@ -564,7 +565,8 @@ class Evaluator {
       if (!exact) {
         const std::string row = absl::StrCat(
             "fail\t", set_name, "\t", config_name_, "\t", c.category, "\t",
-            c.id, "\t", c.expected[0], "\t", got, "\t", live, "\n");
+            c.id, "\t", c.expected[0], "\t", got, "\t", live, "\t",
+            zenz_ ? last_zenz_reason_ : std::string(), "\n");
         if (fails.is_open()) fails << row;
         if (fail_lines != nullptr) *fail_lines += row;
       }
@@ -679,6 +681,7 @@ class Evaluator {
                              : o.zenz_live_correction_debug();
     if (reason.empty()) reason = "no_zenz_step";
     ++t.reasons[reason];
+    last_zenz_reason_ = reason;
   }
 
   void RunCallbacks(commands::Command* cmd) {
@@ -1231,6 +1234,7 @@ class Evaluator {
   int shown_ = 3;
   bool setup_failed_ = false;
   bool zenz_ = false;
+  std::string last_zenz_reason_;
   std::string config_name_;
   std::string pass_;
   std::unique_ptr<SessionHandler> handler_;
