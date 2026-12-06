@@ -102,7 +102,7 @@ rm -rf "$prof"
 # (see SAKIYOMI.md), conversion sets only, configuration all.
 SWEEP=$(mktemp)
 CONV_TRAIN=evaluation/sakiyomi/data/conv_colloquial_train.tsv
-for d in ${SAKIYOMI_NV_DELTAS:-0 200 400 600 800 1000}; do
+for d in ${SAKIYOMI_NV_DELTAS:-0 800 1500 2500 3500 5000}; do
   for spec in "own:$CONV_OWN" "gibberish:$CONV_GIB" "colloquial_test:$CONV_COL" \
               "colloquial_train:$CONV_TRAIN" "ajimee:${SAKIYOMI_AJIMEE_SET:-}"; do
     name=${spec%%:*}; file=${spec#*:}
