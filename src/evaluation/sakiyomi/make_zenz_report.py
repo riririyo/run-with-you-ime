@@ -28,7 +28,6 @@ def parse(path):
 
 def main():
   rows = parse(sys.argv[1])
-  rows_t = parse(sys.argv[2]) if len(sys.argv) > 2 else []
   out = ["### Zenz on / off (conversion sets, no learning)\n"]
   out.append("live = the text shown after the last key (what Enter commits; "
              "with Zenz this includes the correction). exact = Space "
@@ -79,17 +78,31 @@ def main():
       out.append("| %s | %s | %s | %s | %s |" % (
           f[2], f[5], f[6], f[7].strip(), f[8].strip() if len(f) > 8 else ""))
     out.append("")
-  if rows_t:
-    out.append("Zenz on with a 1000 ms timeout:\n")
-    out.append("| set | cases | live exact % | requests | timeouts | median ms |")
-    out.append("|---|---|---|---|---|---|")
-    st = {r["set"]: r for r in rows_t if r.get("pass") == "zenzstat"}
-    for r in rows_t:
-      if r.get("pass") == "conv":
-        z = st.get(r["set"], {})
-        out.append("| %s | %s | %s | %s | %s | %s |" % (
-            r["set"], r["n"], r["live_exact"], z.get("requests", ""),
-            z.get("timeouts", ""), z.get("lat_med_ms", "")))
+  sweep = []
+  for arg in sys.argv[2:]:
+    tmo, path = arg.split("=", 1)
+    sweep.append((tmo, parse(path)))
+  if sweep:
+    out.append("Timeout sweep (Zenz on, live exact % / requests that timed out):\n")
+    sets = []
+    for r in sweep[0][1]:
+      if r.get("pass") == "conv" and r["set"] not in sets:
+        sets.append(r["set"])
+    out.append("| timeout ms | " + " | ".join(sets) + " | median ms | p95 ms |")
+    out.append("|---|" + "---|" * (len(sets) + 2))
+    for tmo, srows in sweep:
+      live = {r["set"]: r["live_exact"] for r in srows if r.get("pass") == "conv"}
+      stat = {r["set"]: r for r in srows if r.get("pass") == "zenzstat"}
+      cells = []
+      lat = []
+      for s in sets:
+        z = stat.get(s, {})
+        cells.append("%s / %s" % (live.get(s, ""), z.get("timeouts", "")))
+        if z:
+          lat.append((float(z["lat_med_ms"]), float(z["lat_p95_ms"])))
+      med = sorted(x[0] for x in lat)[len(lat) // 2] if lat else ""
+      p95 = max(x[1] for x in lat) if lat else ""
+      out.append("| %s | %s | %s | %s |" % (tmo, " | ".join(cells), med, p95))
   print("\n".join(out))
 
 
