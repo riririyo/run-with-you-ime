@@ -105,8 +105,8 @@ class TopicMemory {
   // it shares with the topic. Needs evidence of at least kMinKanjiEvidence
   // (one fresh word, or older / several words adding up).
   static constexpr double kMinKanjiEvidence = 0.9;
-  static constexpr int kKanjiBonusPerEvidence = 2400;
-  static constexpr int kMaxKanjiBonus = 3500;
+  static constexpr int kKanjiBonusPerEvidence = 3000;
+  static constexpr int kMaxKanjiBonus = 4500;
   static int KanjiBonus(
       absl::string_view value,
       const std::unordered_map<std::string, double>& evidence);
