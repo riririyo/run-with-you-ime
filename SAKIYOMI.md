@@ -1095,6 +1095,27 @@ lookups:
 - Tests: `topic_memory_test`, `topic_clusters_test`,
   `HomophoneSharingAKanjiWithTheTopicWins`.
 
+## Dropped particles (chat-style Japanese)
+
+Chat text often drops が / を / に between a noun and a verb or adjective
+("コントローラー届くの金曜", "明日雨降る"). Mozc's connection costs make that
+adjacency expensive, so it split such text into a particle plus a rare noun
+(コントローラーと毒の金曜). `Connector::GetTransitionCost` now lowers the cost of
+a content noun (`IsContentNoun`) followed directly by a verb or adjective
+(`IsContentWordWithConjugation`) by 800 (`kNounVerbDiscount` in
+`converter/immutable_converter.cc`; the connector tables are set once when the
+converter is created; one extra array lookup per uncached transition).
+
+- Sets: `conv_colloquial_cases.txt` (51 sentences, held-out test) and
+  `conv_colloquial_train_cases.txt` (98 sentences, tuning split).
+- Sweep (exact %, configuration all, discount 0 / 800 / 1500 / 2500 / 5000):
+  test 76.5 / 80.4 / 80.4 / 82.4 / 80.4; train 77.6 / 77.6 / 76.5 / 76.5 / 71.4;
+  own 92.4 / 92.4 / 92.1 / 91.4 / 86.9; gibberish 86.0 / 86.0 / 86.0 / 86.0 / 84.2;
+  AJIMEE 54.0 / 54.0 / 53.4 / 52.9 / 45.4. 800 is the largest value with no loss
+  anywhere. The gain is small (2 of 51); the other failures need real context
+  (a language model) or are accepted-spelling differences.
+- Zenz is untouched: the discount only changes the dictionary lattice.
+
 ## Data licenses
 `src/data/continuation/*.inc`: built from text written for this project (BSD-3-Clause)
 and the Japanese sentences of Tatoeba (CC BY 2.0 FR, attribution in
