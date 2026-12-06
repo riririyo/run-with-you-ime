@@ -37,6 +37,7 @@
 #include "base/file_util.h"
 #include "base/process.h"
 #include "base/run_level.h"
+#include "base/sakiyomi_update.h"
 #include "base/system_util.h"
 #include "base/version.h"
 #include "gui/base/util.h"
@@ -100,7 +101,17 @@ AboutDialog::AboutDialog(QWidget *parent)
 #else  // GOOGLE_JAPANESE_INPUT_BUILD
   const std::string version_info = Version::GetMozkeyReleaseVersion();
 #endif  // GOOGLE_JAPANESE_INPUT_BUILD
+#ifndef GOOGLE_JAPANESE_INPUT_BUILD
+  // sakiyomi: version, build id and where it comes from.
+  const QString about_text =
+      QString::fromUtf8("sakiyomi ") + QLatin1String(version_info.c_str()) +
+      QString::fromUtf8("  (build ") +
+      QLatin1String(sakiyomi_update::CurrentBuildId()) +
+      QString::fromUtf8(")\nMozkey / Mozc をもとにしています");
+  version_label->setText(about_text);
+#else
   version_label->setText(QLatin1String(version_info.c_str()));
+#endif
   GuiUtil::ReplaceWidgetLabels(this);
 
   QPalette palette;

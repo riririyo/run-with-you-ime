@@ -925,6 +925,16 @@ the HTTP status) in the dialog text, retries once with
 and enables TLS 1.2 / 1.3 explicitly (`WINHTTP_OPTION_SECURE_PROTOCOLS`). The
 model download uses the same function. Not yet confirmed on the owner's PC.
 
+### E2. Update check on a PC where WinHTTP cannot connect
+Owner's PC: "WinHttpSendRequest 12029" (cannot connect) with the automatic and
+the default proxy while the browser works. The request now has a third try with
+the proxy of the user's Internet options (`WinHttpGetIEProxyConfigForCurrentUser`:
+manual proxy, or the PAC script via `WinHttpGetProxyForUrl`), and a failure
+dialog offers "はい＝ブラウザで開く" (the releases page, via ShellExecute) next
+to the detail line (all three attempts are listed). The About dialog now says
+sakiyomi, the version, the build id and "Mozkey / Mozc をもとにしています"; the
+licence link and copyright lines are unchanged.
+
 ### F. Owner feedback after D
 - Right-click on a candidate (conversion list, suggestions, next-word list):
   menu "この候補を出さない" (next to "先頭に固定" in the conversion list).

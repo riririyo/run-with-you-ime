@@ -82,6 +82,7 @@ mozc_cc_qt_library(
         "//base:file_util",
         "//base:process",
         "//base:run_level",
+        "//base:sakiyomi_update",
         "//base:system_util",
         "//base:util",
         "//base:version",

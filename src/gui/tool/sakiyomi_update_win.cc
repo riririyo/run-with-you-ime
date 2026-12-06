@@ -80,6 +80,21 @@ void Say(const wchar_t* text, UINT icon = MB_ICONINFORMATION) {
                 MB_OK | icon | MB_SETFOREGROUND | MB_TOPMOST);
 }
 
+// A failure: the text (with the detail line) and the way out that always
+// works, the download page in the browser. "はい" opens it.
+void SayFailure(const std::wstring& text, const char* page_url) {
+  const std::wstring full =
+      text + L"\n\nブラウザでダウンロードページを開きますか？\n"
+             L"（はい＝ブラウザで開く　いいえ＝閉じる）";
+  const int answer = ::MessageBoxW(
+      nullptr, full.c_str(), L"sakiyomi",
+      MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST);
+  if (answer == IDYES) {
+    ::ShellExecuteW(nullptr, L"open", Widen(page_url).c_str(), nullptr, nullptr,
+                    SW_SHOWNORMAL);
+  }
+}
+
 #ifndef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
 #define WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3 0x00002000
 #endif
@@ -92,8 +107,8 @@ std::string Detail(const char* call, DWORD error) {
 // failure happened before the first byte reached `sink` (so a retry is safe).
 bool HttpGetOnce(const std::string& url, const std::wstring& extra_headers,
                  const std::function<bool(const char*, DWORD)>& sink,
-                 DWORD access_type, std::string* detail,
-                 bool* failed_before_data) {
+                 DWORD access_type, const std::wstring* named_proxy,
+                 std::string* detail, bool* failed_before_data) {
   *failed_before_data = true;
   const std::wstring wurl = Widen(url);
   URL_COMPONENTSW parts = {};
@@ -115,9 +130,10 @@ bool HttpGetOnce(const std::string& url, const std::wstring& extra_headers,
     return false;
   }
 
-  HINTERNET session = ::WinHttpOpen(L"sakiyomi-update-check", access_type,
-                                    WINHTTP_NO_PROXY_NAME,
-                                    WINHTTP_NO_PROXY_BYPASS, 0);
+  HINTERNET session = ::WinHttpOpen(
+      L"sakiyomi-update-check", access_type,
+      named_proxy != nullptr ? named_proxy->c_str() : WINHTTP_NO_PROXY_NAME,
+      WINHTTP_NO_PROXY_BYPASS, 0);
   if (session == nullptr) {
     *detail = Detail("WinHttpOpen", ::GetLastError());
     return false;
@@ -198,6 +214,43 @@ bool HttpGetOnce(const std::string& url, const std::wstring& extra_headers,
   return ok;
 }
 
+// The proxy that the browser uses: the manual proxy of the user's Internet
+// options, or the one that the auto-config (PAC) script names for `url`.
+// Returns false when there is none.
+bool ResolveBrowserProxy(const std::string& url, std::wstring* proxy) {
+  WINHTTP_CURRENT_USER_IE_PROXY_CONFIG ie = {};
+  if (!::WinHttpGetIEProxyConfigForCurrentUser(&ie)) return false;
+  proxy->clear();
+  if (ie.lpszProxy != nullptr && ie.lpszProxy[0] != L'\0') {
+    *proxy = ie.lpszProxy;
+  } else if (ie.lpszAutoConfigUrl != nullptr &&
+             ie.lpszAutoConfigUrl[0] != L'\0') {
+    HINTERNET session =
+        ::WinHttpOpen(L"sakiyomi-update-check", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (session != nullptr) {
+      ::WinHttpSetTimeouts(session, kTimeoutMs, kTimeoutMs, kTimeoutMs,
+                           kTimeoutMs);
+      WINHTTP_AUTOPROXY_OPTIONS options = {};
+      options.dwFlags = WINHTTP_AUTOPROXY_CONFIG_URL;
+      options.lpszAutoConfigUrl = ie.lpszAutoConfigUrl;
+      options.fAutoLogonIfChallenged = TRUE;
+      WINHTTP_PROXY_INFO info = {};
+      const std::wstring wurl = Widen(url);
+      if (::WinHttpGetProxyForUrl(session, wurl.c_str(), &options, &info)) {
+        if (info.lpszProxy != nullptr) *proxy = info.lpszProxy;
+        if (info.lpszProxy != nullptr) ::GlobalFree(info.lpszProxy);
+        if (info.lpszProxyBypass != nullptr) ::GlobalFree(info.lpszProxyBypass);
+      }
+      ::WinHttpCloseHandle(session);
+    }
+  }
+  if (ie.lpszProxy != nullptr) ::GlobalFree(ie.lpszProxy);
+  if (ie.lpszProxyBypass != nullptr) ::GlobalFree(ie.lpszProxyBypass);
+  if (ie.lpszAutoConfigUrl != nullptr) ::GlobalFree(ie.lpszAutoConfigUrl);
+  return !proxy->empty();
+}
+
 // GET `url` (https only). The body goes to `sink`, which returns false to
 // stop (too big). Returns true only for HTTP 200 and a complete body. On
 // failure `*detail` says which call failed (with GetLastError) or the HTTP
@@ -209,18 +262,37 @@ bool HttpGet(const std::string& url, const std::wstring& extra_headers,
              std::string* detail) {
   bool before_data = true;
   if (HttpGetOnce(url, extra_headers, sink,
-                  WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, detail, &before_data)) {
+                  WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, detail,
+                  &before_data)) {
     return true;
   }
   if (!before_data) return false;
   std::string first = *detail;
   if (HttpGetOnce(url, extra_headers, sink, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                  detail, &before_data)) {
+                  nullptr, detail, &before_data)) {
     return true;
   }
   // Report the first failure (the one with the system settings), and the
   // second one if it differs.
-  if (*detail != first) *detail = first + " / " + *detail;
+  if (*detail != first) first += " / " + *detail;
+  if (!before_data) {
+    *detail = first;
+    return false;
+  }
+  // Last try: the proxy of the user's Internet options (manual proxy or PAC
+  // script), which is what the browser uses.
+  std::wstring proxy;
+  if (ResolveBrowserProxy(url, &proxy)) {
+    std::string third;
+    if (HttpGetOnce(url, extra_headers, sink, WINHTTP_ACCESS_TYPE_NAMED_PROXY,
+                    &proxy, &third, &before_data)) {
+      return true;
+    }
+    first += " / browser proxy: " + third;
+  } else {
+    first += " / no browser proxy";
+  }
+  *detail = first;
   return false;
 }
 
@@ -291,11 +363,10 @@ int RunUpdateCheck() {
   upd::ReleaseInfo info;
   if (!got || !upd::ParseLatestRelease(json, &info)) {
     if (got) detail = "release data could not be read";
-    Say((std::wstring(L"確認できませんでした。\n\nネットワークにつながっているか確認して、"
-                      L"もう一度試してください。") +
-         DetailLine(detail))
-            .c_str(),
-        MB_ICONWARNING);
+    SayFailure(std::wstring(L"確認できませんでした。\n\nネットワークにつながっているか確認して、"
+                            L"もう一度試してください。") +
+                   DetailLine(detail),
+               upd::kLatestReleasePageUrl);
     return 0;
   }
 
@@ -347,10 +418,9 @@ int RunUpdateCheck() {
   ::CloseHandle(out);
   if (!downloaded || total == 0) {
     ::DeleteFileW(file.c_str());
-    Say((std::wstring(L"ダウンロードできませんでした。") +
-         DetailLine(download_detail))
-            .c_str(),
-        MB_ICONWARNING);
+    SayFailure(std::wstring(L"ダウンロードできませんでした。") +
+                   DetailLine(download_detail),
+               upd::kLatestReleasePageUrl);
     return 0;
   }
 
@@ -422,11 +492,10 @@ int RunSmallLmDownload() {
   if (!downloaded || total != static_cast<uint64_t>(sm::kBytes)) {
     ::DeleteFileW(part_path.c_str());
     if (downloaded) detail = "size " + std::to_string(total);
-    Say((std::wstring(L"ダウンロードできませんでした。\n\n"
-                      L"ネットワークを確認して、もう一度試してください。") +
-         DetailLine(detail))
-            .c_str(),
-        MB_ICONWARNING);
+    SayFailure(std::wstring(L"ダウンロードできませんでした。\n\n"
+                            L"ネットワークを確認して、もう一度試してください。") +
+                   DetailLine(detail),
+               "https://github.com/riririyo/run-with-you-ime/releases/tag/small-lm-v1");
     return 0;
   }
   std::string actual;
