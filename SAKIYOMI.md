@@ -1116,6 +1116,90 @@ converter is created; one extra array lookup per uncached transition).
   (a language model) or are accepted-spelling differences.
 - Zenz is untouched: the discount only changes the dictionary lattice.
 
+## Zenz health (round 7)
+
+**The badge.** The label next to the composition (`conversion_status_window.cc`)
+shows "Zenz" only when Zenz *changed* the live conversion. "sakiyomi" (formerly
+"Mozc") means: live conversion without a Zenz change. That is the case when Zenz
+agreed with Mozc (`same_as_mozc`), when its answer was rejected, when the
+request timed out, or when Zenz is not running. The "Mozkey -> sakiyomi" rename
+only touched that label text; the logic is unchanged.
+
+**No regression found in code.** The Zenz transport (scorer launch, pipe name,
+single-instance mutex, `MaybeScheduleZenzLiveCorrection`, adoption policy, timer
+callbacks) is byte-for-byte the upstream Mozkey code except: the topic hint is
+added to the prompt only when `zenz_live_correction_topic` is empty, and the
+small-AI scorer uses its own pipe / mutex / launch throttle. Typo auto-fix, kana
+helpers, romaji gate, inline completion and the rewriter do not touch the Zenz
+state.
+
+**Measured (CI, workflow "sakiyomi Zenz evaluation", llama.cpp v0.7.0 + the
+repository tokenizer patch, zenz-v3.2-small Q5_K_M, 2-CPU runner, 180 ms
+timeout = the IME default).** Live conversion exact match after the last key
+(what Enter commits), Zenz off -> on:
+
+| set | off | on |
+|---|---|---|
+| own (419) | 92.4 | 95.2 |
+| gibberish (57) | 86.0 | 96.5 |
+| colloquial test (61) | 82.0 | 88.5 |
+| colloquial train (118) | 79.7 | 87.3 |
+| AJIMEE (174, CI only) | 54.0 | 72.4 (81.0 with a 1000 ms timeout) |
+| reported by the owner (8) | 37.5 | 50.0 |
+
+* Zenz request latency on the 2-CPU runner: median 40-140 ms, p95 80-180 ms; with
+  the 180 ms timeout 45 of 161 AJIMEE requests (long sentences) timed out
+  (`http_read_timeout`), none with 1000 ms. On a slow PC the default timeout
+  decides whether Zenz helps at all. The IME waits up to 3 s without blocking
+  typing, so a longer `zenz_live_correction_timeout_msec` (max 1000) costs nothing
+  but a later correction. The default was not changed (not a regression).
+* "Zenz on, sakiyomi helpers off" scores the same as "Zenz on": our features do not
+  reduce Zenz's quality.
+* The first reported sentence (まじでにばんのさびまえだけいらん) is rejected by the
+  upstream adoption policy (`protected_system_proper_noun_not_preserved`: 前田 is a
+  system-dictionary proper noun, so Zenz's answer is dropped). Not changed here; a
+  candidate for a later round.
+* Harness: `ZenzHttpClient` in `sakiyomi_eval_main.cc` (the factory has a
+  test-only override, `SetZenzClientFactoryOverrideForTesting`; production never
+  sets it), configurations `zenz`, `zenz_notopic`, `off_zenz`;
+  `run_zenz_eval.sh` + `make_zenz_report.py`; workflow
+  `.github/workflows/sakiyomi-zenz-eval.yaml` (push to `sakiyomi-zenz*` or
+  manual). The owner's sentences are in `data/conv_zenz_reported_cases.txt`.
+
+**Status on the PC.** The About dialog has a "Zenz:" line (settings on/off, files
+present, scorer pipe up or "starts at the first conversion") plus the most
+frequent outcomes since the IME process started (`applied`, `same_as_mozc`,
+`zenz_async_timeout`, ...). The counts are reason codes only, in
+`zenz_status.txt` in the user profile (`base/zenz_stats.{h,cc}`); no typed text.
+
+**Zenz model licence.** zenz-v3.2-small-gguf (Keita Miwa) is **CC BY-SA 4.0**, not
+Apache-2.0. The notices in both installers and `credits_en.html` (About ->
+credits) now say so, with the source URL and the statement that the file is
+shipped unmodified (renamed only) and separate from the program code.
+
+## Typo learning for any word
+
+つぺっく -> スペック was not learned because (1) a typed romaji was only
+remembered if a Latin letter was left over or a lexicon word matched, so a plain
+kana slip was never noted, and (2) `TypoLearned::Record` / `LearnTypos` accepted
+only words of the built-in list (スペック is not in it). Now every typed raw
+(4-24 letters) is remembered per application for 180 s (RAM), and at commit the
+reading of the committed word is turned into romaji (`KanaToRomaji`) and compared
+with the remembered raws (same distance limits as before: one slip for short,
+cost <= 4 from 5 letters). A raw that equals the committed typing is dropped
+(typed correctly), so it is not paired with itself. Tests:
+`SlipOfWordOutsideTheBuiltInListIsLearned`, `KanaToRomajiHelper`.
+
+## あい -> AI
+
+One entry in `aux_dictionary.tsv` (`あい AI` copying the costs of 愛, +60), so AI
+is offered right after 愛; あい alone and あいしてる are unchanged (set `ai`, 14
+cases: 71.4 % before and after). The compounds (ローカルAI, 生成AI) still convert to
+...愛: with the same part of speech and a slightly higher cost the connection
+costs cannot prefer AI. A suffix-class entry (`words.tsv`, 接尾一般) did not change
+the result either and was reverted. Getting the compounds right needs context
+(Zenz or learning), not another entry.
+
 ## Data licenses
 `src/data/continuation/*.inc`: built from text written for this project (BSD-3-Clause)
 and the Japanese sentences of Tatoeba (CC BY 2.0 FR, attribution in
