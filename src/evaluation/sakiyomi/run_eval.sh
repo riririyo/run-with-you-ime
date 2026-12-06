@@ -52,6 +52,7 @@ rm -rf "$prof"
 # only when SAKIYOMI_AJIMEE_SET points to a TSV made by make_conv_set.py.
 CONV_OWN=evaluation/sakiyomi/data/conv_set.tsv
 CONV_GIB=evaluation/sakiyomi/data/conv_gibberish.tsv
+CONV_COL=evaluation/sakiyomi/data/conv_colloquial.tsv
 for c in off all all_live1 all_live2 all_live3; do
   prof=$(mktemp -d)
   "$BIN" --pass=conv --config="$c" --conv_set="$CONV_OWN" --conv_name=own \
@@ -59,6 +60,10 @@ for c in off all all_live1 all_live2 all_live3; do
   rm -rf "$prof"
   prof=$(mktemp -d)
   "$BIN" --pass=conv --config="$c" --conv_set="$CONV_GIB" --conv_name=gibberish \
+    --profile="$prof" --out="$RAW" $EXTRA >/dev/null
+  rm -rf "$prof"
+  prof=$(mktemp -d)
+  "$BIN" --pass=conv --config="$c" --conv_set="$CONV_COL" --conv_name=colloquial \
     --profile="$prof" --out="$RAW" $EXTRA >/dev/null
   rm -rf "$prof"
   if [ -n "${SAKIYOMI_AJIMEE_SET:-}" ] && [ -s "${SAKIYOMI_AJIMEE_SET}" ]; then
