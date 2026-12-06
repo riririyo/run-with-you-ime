@@ -508,6 +508,49 @@ TEST_F(RunWithYouRewriterTest, RetypedSlipIsLearnedAndShownFirstNextTime) {
   EXPECT_EQ(Values(again)[1], "最初");
 }
 
+TEST_F(RunWithYouRewriterTest, SlipOfWordOutsideTheBuiltInListIsLearned) {
+  config::Config config;
+  // つぺっく typed (a plain kana word, no leftover letter), deleted; then
+  // スペック is typed (it is on screen too) and committed.
+  Segments slip = OneSegment("つぺっく", {"つぺっく"});
+  rewriter_.Rewrite(
+      Request(ConversionRequest::SUGGESTION, "notepad.exe", "", "tupekku",
+              config),
+      &slip);
+  Segments right = OneSegment("すぺっく", {"スペック"});
+  rewriter_.Rewrite(
+      Request(ConversionRequest::SUGGESTION, "notepad.exe", "", "supekku",
+              config),
+      &right);
+  Segments committed = OneSegment("すぺっく", {"スペック"});
+  rewriter_.Finish(
+      Request(ConversionRequest::CONVERSION, "notepad.exe", "", "supekku",
+              config),
+      committed);
+  EXPECT_EQ(TypoLearned::Global().Lookup("tupekku"),
+            std::vector<std::string>{"スペック"});
+  // The correctly typed word is not paired with itself.
+  EXPECT_TRUE(TypoLearned::Global().Lookup("supekku").empty());
+  // Typing the slip again offers it, in the suggestion list and in the
+  // conversion list.
+  for (const auto type :
+       {ConversionRequest::SUGGESTION, ConversionRequest::CONVERSION}) {
+    Segments again = OneSegment("つぺっく", {"つぺっく"});
+    rewriter_.Rewrite(
+        Request(type, "notepad.exe", "", "tupekku", config), &again);
+    ASSERT_GE(Values(again).size(), 2u);
+    EXPECT_EQ(Values(again)[1], "スペック");
+  }
+}
+
+TEST_F(RunWithYouRewriterTest, KanaToRomajiHelper) {
+  EXPECT_EQ(prediction::KanaToRomaji("すぺっく"), "supekku");
+  EXPECT_EQ(prediction::KanaToRomaji("スペック"), "supekku");
+  EXPECT_EQ(prediction::KanaToRomaji("きょうと"), "kyouto");
+  EXPECT_EQ(prediction::KanaToRomaji("こんいん"), "konninn");
+  EXPECT_EQ(prediction::KanaToRomaji("漢字"), "");
+}
+
 // ---------------------------------------------------------------------------
 // Stage 4: the rewrite menu (reconversion of a selected sentence).
 static ConversionRequest ReconvertRequest(const std::string& source,

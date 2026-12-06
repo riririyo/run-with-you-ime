@@ -1185,6 +1185,107 @@ std::string NormalizeRomaji(absl::string_view romaji) {
   return out;
 }
 
+std::string KanaToRomaji(absl::string_view reading) {
+  static const std::map<std::string, std::string>* kMap = [] {
+    auto* m = new std::map<std::string, std::string>();
+    const char* rows[][2] = {
+        {"あいうえお", "a i u e o"},     {"かきくけこ", "ka ki ku ke ko"},
+        {"さしすせそ", "sa si su se so"}, {"たちつてと", "ta ti tu te to"},
+        {"なにぬねの", "na ni nu ne no"}, {"はひふへほ", "ha hi hu he ho"},
+        {"まみむめも", "ma mi mu me mo"}, {"やゆよ", "ya yu yo"},
+        {"らりるれろ", "ra ri ru re ro"}, {"わを", "wa wo"},
+        {"がぎぐげご", "ga gi gu ge go"}, {"ざじずぜぞ", "za zi zu ze zo"},
+        {"だぢづでど", "da di du de do"}, {"ばびぶべぼ", "ba bi bu be bo"},
+        {"ぱぴぷぺぽ", "pa pi pu pe po"}, {"ぁぃぅぇぉ", "xa xi xu xe xo"},
+        {"ゔ", "vu"}};
+    for (const auto& row : rows) {
+      const std::vector<std::string> chars =
+          Util::SplitStringToUtf8Chars(row[0]);
+      std::vector<std::string> keys;
+      std::string cur;
+      for (const char c : std::string(row[1]) + " ") {
+        if (c == ' ') {
+          keys.push_back(cur);
+          cur.clear();
+        } else {
+          cur += c;
+        }
+      }
+      for (size_t i = 0; i < chars.size() && i < keys.size(); ++i) {
+        (*m)[chars[i]] = keys[i];
+      }
+    }
+    return m;
+  }();
+  static const std::map<std::string, std::string> kYoon = {
+      {"ゃ", "a"}, {"ゅ", "u"}, {"ょ", "o"}};
+  static const std::map<std::string, std::string> kYoonBase = {
+      {"き", "ky"}, {"ぎ", "gy"}, {"し", "sy"}, {"じ", "zy"}, {"ち", "ty"},
+      {"に", "ny"}, {"ひ", "hy"}, {"び", "by"}, {"ぴ", "py"}, {"み", "my"},
+      {"り", "ry"}};
+  // Katakana -> hiragana first.
+  std::vector<std::string> chars;
+  for (const std::string& c : Util::SplitStringToUtf8Chars(reading)) {
+    chars.push_back(c);
+  }
+  std::vector<std::string> hira;
+  for (const std::string& c : chars) {
+    char32_t code = 0;
+    if (c.size() == 3) {
+      code = ((static_cast<unsigned char>(c[0]) & 0x0F) << 12) |
+             ((static_cast<unsigned char>(c[1]) & 0x3F) << 6) |
+             (static_cast<unsigned char>(c[2]) & 0x3F);
+    }
+    if (code >= 0x30A1 && code <= 0x30F6) {
+      code -= 0x60;
+      std::string h;
+      h += static_cast<char>(0xE0 | (code >> 12));
+      h += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+      h += static_cast<char>(0x80 | (code & 0x3F));
+      hira.push_back(h);
+    } else {
+      hira.push_back(c);
+    }
+  }
+  std::string out;
+  bool geminate = false;
+  for (size_t i = 0; i < hira.size(); ++i) {
+    const std::string& c = hira[i];
+    if (c == "っ") {
+      geminate = true;
+      continue;
+    }
+    std::string unit;
+    if (c == "ー") {
+      unit = "-";
+    } else if (c == "ん") {
+      const bool vowel_next =
+          i + 1 < hira.size() &&
+          (kMap->count(hira[i + 1]) != 0 || kYoonBase.count(hira[i + 1]) != 0) &&
+          ((*kMap).at(hira[i + 1]).empty() ||
+           std::string("aiueoyn").find((*kMap).at(hira[i + 1])[0]) !=
+               std::string::npos);
+      unit = (i + 1 == hira.size() || vowel_next) ? "nn" : "n";
+    } else if (i + 1 < hira.size() && kYoonBase.count(c) != 0 &&
+               kYoon.count(hira[i + 1]) != 0) {
+      unit = kYoonBase.at(c) + kYoon.at(hira[i + 1]);
+      ++i;
+    } else {
+      const auto it = kMap->find(c);
+      if (it == kMap->end()) return "";
+      unit = it->second;
+    }
+    if (geminate) {
+      if (unit.empty() || unit[0] == 'n' || unit[0] == '-') return "";
+      out += unit[0];
+      geminate = false;
+    }
+    out += unit;
+  }
+  if (geminate) return "";
+  return out;
+}
+
 int TypoDistance(absl::string_view typed, absl::string_view word, int limit) {
   const int n = static_cast<int>(typed.size());
   const int m = static_cast<int>(word.size());
@@ -1219,7 +1320,12 @@ std::vector<std::string> TypoRomajiOf(absl::string_view value) {
 bool TypoLearned::Record(absl::string_view typed, absl::string_view value) {
   const std::string key = NormalizeRomaji(typed);
   if (!IsLowerAlpha(key) || key.size() < 3 || key.size() > 24) return false;
-  if (TypoRomajiOf(value).empty()) return false;
+  // Any word the user committed after the slip (the rewriter only calls this
+  // for a near miss of the committed reading), not only the built-in list.
+  if (value.empty() || value.size() > 96 ||
+      value.find_first_of("\t\r\n") != absl::string_view::npos) {
+    return false;
+  }
   std::lock_guard<std::mutex> lock(mutex_);
   if (pairs_.size() >= kMaxPairs && pairs_.find(key) == pairs_.end()) {
     return false;

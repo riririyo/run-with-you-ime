@@ -335,6 +335,11 @@ std::vector<TypoSuggestion> SuggestTypos(const TypoRequest& request,
 // Normalizes lower-case romaji so that sha/sya, chi/ti, tsu/tu... compare equal.
 std::string NormalizeRomaji(absl::string_view romaji);
 
+// Hiragana / katakana reading -> a romaji typing of it (si, tu, hu style; a
+// reading with anything else gives ""). Used to compare a mistyped romaji with
+// the reading of the word that was committed after it.
+std::string KanaToRomaji(absl::string_view reading);
+
 // Replaces the characters that would break a tsv line ("\t", "\n", "\\").
 std::string EscapeField(absl::string_view text);
 std::string UnescapeField(absl::string_view text);
