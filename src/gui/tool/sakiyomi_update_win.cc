@@ -46,6 +46,7 @@
 #include <winhttp.h>
 #include <wincrypt.h>
 #include <shellapi.h>
+#include <tlhelp32.h>
 
 #include <cstdint>
 #include <functional>
@@ -296,9 +297,77 @@ bool HttpGet(const std::string& url, const std::wstring& extra_headers,
   return false;
 }
 
+// Where this process runs: integrity level, AppContainer or not, and the
+// parent process exe name. Only added to the failure detail line.
+std::string ProcessContext() {
+  std::string out;
+  HANDLE token = nullptr;
+  if (::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    DWORD size = 0;
+    ::GetTokenInformation(token, TokenIntegrityLevel, nullptr, 0, &size);
+    if (size > 0) {
+      std::string buf(size, '\0');
+      auto* label = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buf.data());
+      if (::GetTokenInformation(token, TokenIntegrityLevel, label, size,
+                                &size)) {
+        const DWORD count = *::GetSidSubAuthorityCount(label->Label.Sid);
+        const DWORD rid =
+            *::GetSidSubAuthority(label->Label.Sid, count > 0 ? count - 1 : 0);
+        out += "IL=";
+        if (rid < SECURITY_MANDATORY_MEDIUM_RID) {
+          out += "low";
+        } else if (rid < SECURITY_MANDATORY_HIGH_RID) {
+          out += "medium";
+        } else {
+          out += "high";
+        }
+      }
+    }
+    DWORD app = 0;
+    DWORD got = 0;
+    if (::GetTokenInformation(token, TokenIsAppContainer, &app, sizeof(app),
+                              &got)) {
+      out += app ? " appcontainer=yes" : " appcontainer=no";
+    }
+    ::CloseHandle(token);
+  }
+  // Parent process exe name.
+  const DWORD me = ::GetCurrentProcessId();
+  HANDLE snap = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap != INVALID_HANDLE_VALUE) {
+    PROCESSENTRY32W e = {};
+    e.dwSize = sizeof(e);
+    DWORD parent = 0;
+    if (::Process32FirstW(snap, &e)) {
+      do {
+        if (e.th32ProcessID == me) {
+          parent = e.th32ParentProcessID;
+          break;
+        }
+      } while (::Process32NextW(snap, &e));
+    }
+    if (parent != 0 && ::Process32FirstW(snap, &e)) {
+      do {
+        if (e.th32ProcessID == parent) {
+          std::wstring name = e.szExeFile;
+          out += " parent=";
+          for (const wchar_t c : name) {
+            out.push_back(c < 128 ? static_cast<char>(c) : '?');
+          }
+          break;
+        }
+      } while (::Process32NextW(snap, &e));
+    }
+    ::CloseHandle(snap);
+  }
+  return out;
+}
+
 std::wstring DetailLine(const std::string& detail) {
   if (detail.empty()) return L"";
-  return L"\n（詳細: " + Widen(detail) + L"）";
+  const std::string ctx = ProcessContext();
+  return L"\n（詳細: " + Widen(detail) +
+         (ctx.empty() ? L"" : L" / " + Widen(ctx)) + L"）";
 }
 
 bool Sha256OfFile(const std::wstring& file, std::string* hex) {
