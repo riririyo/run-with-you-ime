@@ -1224,6 +1224,20 @@ set, requests timed out): 180 ms 79.3 (16), 300 ms 81.6 (0), 500 / 800 / 1000 ms
 set `zenz_live_correction_timeout_msec`; the setting is not in the dialog, so
 nobody is affected who did not edit the config by hand.
 
+**High-performance edition prototype (zenz-v2.5-medium, not shipped).** Workflow
+`sakiyomi-zenz-medium.yaml` (branch `sakiyomi-medium*`): converts
+Miwa-Keita/zenz-v2.5-medium (310M, CC BY-SA 4.0) to GGUF in CI (convert_hf_to_gguf
+with the unknown pre-tokenizer hash treated as gpt-2, then Q5_K_M), and runs the
+same Zenz eval. The v3 prompt builder works with it (no errors, sensible
+output). Live exact % with Zenz on (medium at 1000 ms vs small at 500 ms):
+own 95.7 / 95.5, gibberish 98.2 / 96.5, colloquial test 90.2 / 88.5, colloquial
+train 86.4 / 88.1, reported 62.5 / 62.5, names 100 / 93.9, ai 42.9 / 64.3, AJIMEE
+78.7 / 81.6. Median request time on the 2-CPU runner 245 ms (p95 970 ms) against
+about 55 ms (p95 200 ms) for small. No clear gain, so no second installer was
+built. If a medium model is ever shipped it is a derivative of a CC BY-SA 4.0
+model (the converted GGUF must carry the same licence, author credit, source URL
+and a statement of the conversion).
+
 ## Data licenses
 `src/data/continuation/*.inc`: built from text written for this project (BSD-3-Clause)
 and the Japanese sentences of Tatoeba (CC BY 2.0 FR, attribution in
