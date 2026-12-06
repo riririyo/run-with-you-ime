@@ -87,6 +87,20 @@ jobs:
           Get-Content "$env:GITHUB_WORKSPACE\src\base\sakiyomi_build_id.inc"
           "id=$id" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
+      # sakiyomi: raise the version on every build (1.1.<run number>). Windows
+      # Installer does not overwrite a file whose version is equal to the one
+      # already installed, and RemoveExistingProducts runs after InstallFiles,
+      # so with a fixed version an upgrade kept the old binaries.
+      - name: Raise version per build
+        shell: pwsh
+        run: |
+          $n = [int]"${{ github.run_number }}" % 65000 + 1
+          $f = "$env:GITHUB_WORKSPACE\src\version.bzl"
+          $t = [System.IO.File]::ReadAllText($f)
+          $t = $t -replace '(?m)^MOZKEY_RELEASE_VERSION_PATCH = \d+', "MOZKEY_RELEASE_VERSION_PATCH = $n"
+          [System.IO.File]::WriteAllText($f, $t, (New-Object System.Text.UTF8Encoding($false)))
+          Select-String -Path $f -Pattern '^MOZKEY_RELEASE_VERSION_PATCH'
+
       - name: Try to restore update_deps cache
         uses: actions/cache@v5
         with:
