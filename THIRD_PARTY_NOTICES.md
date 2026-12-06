@@ -78,3 +78,11 @@ for this project and from the Japanese sentences of Tatoeba
 (https://tatoeba.org, CC BY 2.0 FR, https://creativecommons.org/licenses/by/2.0/fr/;
 contributors of the sentences are listed on tatoeba.org). The tables contain single
 words and numbers only, not Tatoeba sentences.
+
+`src/data/continuation/topic_clusters.inc` holds, for the 100,000 most common words,
+the number of the topic cluster the word belongs to. The clusters were computed
+(k-means) from the word vectors chiVe v1.3 mc90
+(https://github.com/WorksApplications/chiVe), provided by the National Institute for
+Japanese Language and Linguistics (NINJAL) and Works Applications Co., Ltd. under the
+Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0). The vectors
+themselves are not included; the file was changed (reduced to cluster numbers).
