@@ -1067,6 +1067,34 @@ added as an extra, last candidate.
 - Code: `AggregateJapaneseFromRomaji` in
   `prediction/dictionary_prediction_aggregator.cc`.
 
+## Homophones that fit the topic
+
+Case: after writing about 文章 the owner wanted ぶんりょう -> 文量, but the
+dictionary prefers 分量 (cost gap about 2300). The topic memory (RAM only, 30
+minutes, never in private fields, app factor as before) now also helps
+homophone choice, without Zenz and without per-keystroke work beyond hash
+lookups:
+
+- Shared kanji: a kanji (not a very common one such as 的, 人, 中) of a topic
+  word counts as evidence; a candidate containing it gets a cost bonus.
+- Same topic: `src/data/continuation/topic_clusters.inc` maps the 100,000 most
+  common kanji / katakana words to a fine (1500) and a coarse (250) topic
+  cluster, built offline from chiVe v1.3 mc90 (Apache-2.0, notice in
+  THIRD_PARTY_NOTICES.md; only the cluster ids are shipped, about 2 MB of
+  source, no vectors; rebuild with `gen_topic_clusters.py`). A candidate in a
+  cluster of a live topic word gets the bonus (a coarse-topic match counts 0.9).
+- Bonus = 3000 x evidence (evidence = summed word weights, at least 0.9, i.e.
+  one fresh word or several older ones), at most 4500, only among candidates
+  with the same reading. Space conversion: `PreferTopicHomophones` in
+  `rewriter/run_with_you_rewriter.cc` (before the per-application learning,
+  which can still override). Live conversion: `MaybeBoostTopicCandidates`.
+- Eval (`--pass=homo`, 12 cases written for this, 7 of them controls that must
+  keep their usual answer): target first 8/12 without topic, 12/12 with topic,
+  controls 7/7. Conv sets (own 419 / gibberish 57 / ajimee 174): exact % and CER
+  identical before and after (92.4/1.6, 86.0/4.4, 54.0/5.1).
+- Tests: `topic_memory_test`, `topic_clusters_test`,
+  `HomophoneSharingAKanjiWithTheTopicWins`.
+
 ## Data licenses
 `src/data/continuation/*.inc`: built from text written for this project (BSD-3-Clause)
 and the Japanese sentences of Tatoeba (CC BY 2.0 FR, attribution in
