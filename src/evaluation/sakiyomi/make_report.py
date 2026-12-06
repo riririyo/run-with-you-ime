@@ -35,11 +35,15 @@ def main():
   rows = []
   chains = {}
   words = []
+  typos = []
   fails = []
   last_chain_config = None
   with open(sys.argv[1], encoding="utf-8") as f:
     for line in f:
       line = line.rstrip("\n")
+      if line.startswith("typo "):
+        typos.append(line[5:])
+        continue
       if line.startswith("word "):
         words.append(line[5:])
       if line.startswith("fail\t"):
@@ -121,6 +125,21 @@ def main():
       for e in examples[:6]:
         out.append("- " + e)
       out.append("")
+  tr = [r for r in rows if r.get("pass") == "typo"]
+  if tr:
+    r = tr[0]
+    out.append("### Automatic typo correction\n")
+    out.append("%s of %s typed slips of common phrases were fixed, %s fixed "
+               "wrongly; %s false corrections in %s clean sentences of the "
+               "eval set. Slips in the last two characters of a phrase are "
+               "left alone on purpose (a phrase that is only half typed must "
+               "not be touched).\n" % (r.get("fixed"), r.get("typos"),
+                                         r.get("wrong"),
+                                         r.get("false_corrections"),
+                                         r.get("clean_sentences")))
+    for t in typos:
+      out.append("- " + t)
+    out.append("")
   if words:
     bad = [w for w in words if not w.endswith("ok=1")]
     out.append("### Vulgar / slang words (typed in full, nothing before)\n")

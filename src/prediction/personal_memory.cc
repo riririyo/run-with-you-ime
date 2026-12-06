@@ -38,6 +38,7 @@
 #include <iterator>
 #include <map>
 #include <mutex>  // NOLINT
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1460,6 +1461,215 @@ bool LooksLikeSecret(absl::string_view text) {
   }
   const int classes = lower + upper + digit + symbol;
   return (lower || upper) && (digit || symbol) && classes >= 2;
+}
+
+
+// ---------------------------------------------------------------------------
+// TypoFix
+namespace {
+
+constexpr absl::string_view kTypoFixFile = "typo_fix_rejected.tsv";
+
+constexpr absl::string_view kTypoFixPhrases[] = {
+    "ありがとうございます", "ありがとうございました",
+    "よろしくおねがいします", "よろしくおねがいいたします",
+    "おつかれさまです", "おつかれさまでした",
+    "おせわになっております", "おせわになります",
+    "もうしわけございません", "もうしわけありません",
+    "おまたせしました", "おまたせいたしました",
+    "おはようございます", "おめでとうございます",
+    "ごれんらくありがとうございます", "ごかくにんください",
+    "ごかくにんをおねがいします", "ごたいおうありがとうございます",
+    "ごそうだんさせてください", "おしらせいたします",
+    "おねがいいたします", "おねがいできますでしょうか",
+    "いかがでしょうか", "よろしいでしょうか", "だいじょうぶです",
+    "かしこまりました", "しょうちいたしました", "しょうちしました",
+    "おおくりします", "おくりいたします", "おそれいりますが",
+    "おいそがしいところ", "おいそがしいなか", "ごえんりょなく",
+    "ごあんないいたします", "おりかえしごれんらくいたします",
+    "たいへんおせわになっております", "ひきつづきよろしくおねがいします",
+    "こちらこそありがとうございます", "さきほどはありがとうございました",
+    "ほんじつはありがとうございました", "ごちそうさまでした",
+    "おやすみなさい", "おげんきですか", "おひさしぶりです",
+    "ごぶさたしております", "おねがいもうしあげます",
+    "ごれんらくをおまちしております", "おまちしております",
+    "しつれいいたします", "しつれいします", "ごくろうさまです",
+    "ごくろうさまでした", "おじゃまします", "おじゃましました",
+    "ごめんなさい", "ふつつかものですが", "よろしくおねがいもうしあげます",
+};
+
+struct TypoFixState {
+  std::mutex mutex;
+  std::set<std::string> rejected;  // "from\tto"
+  bool dirty = false;
+};
+TypoFixState& TypoFixData() {
+  static TypoFixState* s = new TypoFixState();
+  return *s;
+}
+FileState& TypoFixFileState() {
+  static FileState* s = new FileState();
+  return *s;
+}
+
+// Exactly one edit apart (not zero).
+bool OneSlipApart(const std::vector<std::string>& a,
+                  const std::vector<std::string>& b) {
+  if (a == b) return false;
+  const size_t na = a.size();
+  const size_t nb = b.size();
+  if (na == nb) {
+    size_t first = 0;
+    while (first < na && a[first] == b[first]) ++first;
+    size_t last = na;
+    while (last > first && a[last - 1] == b[last - 1]) --last;
+    if (last - first == 1) return true;  // substitution
+    return last - first == 2 && a[first] == b[first + 1] &&
+           a[first + 1] == b[first];  // transposition
+  }
+  if (na + 1 != nb && nb + 1 != na) return false;
+  const std::vector<std::string>& shorter = na < nb ? a : b;
+  const std::vector<std::string>& longer = na < nb ? b : a;
+  size_t i = 0;
+  while (i < shorter.size() && shorter[i] == longer[i]) ++i;
+  for (size_t k = i; k < shorter.size(); ++k) {
+    if (shorter[k] != longer[k + 1]) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+// static
+bool TypoFix::Find(absl::string_view reading, TypoFixResult* out) {
+  if (reading.size() < 21 || reading.size() > 120) return false;  // 7+ chars
+  const std::vector<std::string> typed = Util::SplitStringToUtf8Chars(reading);
+  if (typed.size() < 7) return false;
+  for (const std::string& ch : typed) {
+    // Hiragana (and the prolonged sound mark) only.
+    const unsigned char b0 = static_cast<unsigned char>(ch[0]);
+    if (ch.size() != 3 || b0 != 0xE3) return false;
+    const unsigned char b1 = static_cast<unsigned char>(ch[1]);
+    if (!(b1 == 0x81 || b1 == 0x82)) return false;
+  }
+  for (const absl::string_view phrase : kTypoFixPhrases) {
+    if (phrase == reading) return false;  // a phrase itself
+  }
+  for (const absl::string_view phrase : kTypoFixPhrases) {
+    const std::vector<std::string> target = Util::SplitStringToUtf8Chars(phrase);
+    if (target.size() < 7 || typed.size() + 1 < target.size() ||
+        typed.size() > target.size() + 1) {
+      continue;
+    }
+    // Still ends like the phrase: half-typed longer phrases are left alone.
+    if (typed[typed.size() - 1] != target[target.size() - 1] ||
+        typed[typed.size() - 2] != target[target.size() - 2]) {
+      continue;
+    }
+    if (OneSlipApart(typed, target)) {
+      out->from = std::string(reading);
+      out->to = std::string(phrase);
+      return true;
+    }
+  }
+  return false;
+}
+
+// static
+bool TypoFix::IsRejected(const TypoFixResult& fix) {
+  TypoFixState& s = TypoFixData();
+  std::lock_guard<std::mutex> lock(s.mutex);
+  return s.rejected.count(fix.from + "\t" + fix.to) > 0;
+}
+
+// static
+void TypoFix::Reject(const TypoFixResult& fix) {
+  TypoFixState& s = TypoFixData();
+  std::lock_guard<std::mutex> lock(s.mutex);
+  if (s.rejected.size() >= 500) return;
+  if (s.rejected.insert(fix.from + "\t" + fix.to).second) s.dirty = true;
+}
+
+// static
+size_t TypoFix::Load(absl::string_view tsv) {
+  TypoFixState& s = TypoFixData();
+  std::lock_guard<std::mutex> lock(s.mutex);
+  s.rejected.clear();
+  ForEachLine(tsv, [&](absl::string_view line) {
+    const auto f = SplitTabs(line);
+    if (f.size() != 2 || f[0].empty() || f[1].empty() ||
+        s.rejected.size() >= 500) {
+      return;
+    }
+    s.rejected.insert(std::string(f[0]) + "\t" + std::string(f[1]));
+  });
+  s.dirty = false;
+  return s.rejected.size();
+}
+
+// static
+std::string TypoFix::Serialize() {
+  TypoFixState& s = TypoFixData();
+  std::lock_guard<std::mutex> lock(s.mutex);
+  std::string out =
+      "# sakiyomi: automatic typo corrections that you took back (typed, "
+      "phrase).\n# They are never applied again. Delete this file to forget.\n";
+  for (const std::string& pair : s.rejected) absl::StrAppend(&out, pair, "\n");
+  return out;
+}
+
+// static
+void TypoFix::Clear() {
+  TypoFixState& s = TypoFixData();
+  std::lock_guard<std::mutex> lock(s.mutex);
+  s.rejected.clear();
+  s.dirty = false;
+}
+
+// static
+void TypoFix::SetPersistenceEnabled(bool enabled) {
+  FileState& f = TypoFixFileState();
+  std::lock_guard<std::mutex> lock(f.mutex);
+  f.persist = enabled;
+}
+
+// static
+void TypoFix::MaybeLoadFile() {
+  FileState& f = TypoFixFileState();
+  std::lock_guard<std::mutex> lock(f.mutex);
+  if (!f.persist) return;
+  const int64_t now = Now();
+  if (f.last_check != 0 && now - f.last_check < kCheckIntervalSeconds) return;
+  f.last_check = now;
+  std::string contents;
+  bool deleted = false;
+  if (ReadIfChanged(kTypoFixFile, &f.watch, &contents, &deleted)) {
+    Load(contents);
+  } else if (deleted) {
+    Clear();
+  }
+}
+
+// static
+void TypoFix::FlushIfDue(int64_t now, bool force) {
+  FileState& f = TypoFixFileState();
+  std::lock_guard<std::mutex> lock(f.mutex);
+  if (!f.persist) return;
+  bool dirty;
+  {
+    TypoFixState& s = TypoFixData();
+    std::lock_guard<std::mutex> inner(s.mutex);
+    dirty = s.dirty;
+  }
+  if (!dirty) return;
+  if (!force && f.last_flush != 0 && now - f.last_flush < kFlushIntervalSeconds) {
+    return;
+  }
+  f.last_flush = now;
+  WriteFileAndWatch(kTypoFixFile, Serialize(), &f.watch);
+  TypoFixState& s = TypoFixData();
+  std::lock_guard<std::mutex> inner(s.mutex);
+  s.dirty = false;
 }
 
 }  // namespace mozc::prediction

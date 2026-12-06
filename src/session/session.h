@@ -47,6 +47,7 @@
 #include "composer/table.h"
 #include "engine/engine_interface.h"
 #include "protocol/commands.pb.h"
+#include "prediction/personal_memory.h"
 #include "protocol/config.pb.h"
 #include "session/ime_context.h"
 #include "session/keymap.h"
@@ -762,6 +763,15 @@ class Session {
                                   const commands::Output& suggestion_output);
   bool SendKeyImpl(commands::Command* command);
   void AttachLearnedNotice(commands::Command* command);
+  // sakiyomi: conservative automatic typo correction (see TypoFix).
+  void MaybeApplyTypoFix();
+  bool MaybeRestoreTypoFix(commands::Command* command);
+  struct TypoFixUndo {
+    composer::Composer composer;  // as typed, before the correction
+    prediction::TypoFixResult fix;
+  };
+  std::optional<TypoFixUndo> typo_fix_undo_;
+  std::string pending_session_notice_;
   // sakiyomi: topic words for the Zenz prompt (see zenz_topic_hint.h).
   std::string ZenzTopicFromMemory(absl::string_view left_context) const;
   bool SendCommandImpl(commands::Command* command);

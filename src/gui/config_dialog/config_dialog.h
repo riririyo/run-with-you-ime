@@ -144,6 +144,7 @@ class ConfigDialog : public QDialog, private Ui::ConfigDialog {
   QCheckBox* rwy_my_info_ = nullptr;
   QCheckBox* rwy_number_format_ = nullptr;
   QCheckBox* rwy_typo_ = nullptr;
+  QCheckBox* rwy_typo_fix_ = nullptr;
   QCheckBox* rwy_rewrite_menu_ = nullptr;
   QCheckBox* rwy_kana_helpers_ = nullptr;
   QCheckBox* rwy_zenz_topic_ = nullptr;

@@ -281,6 +281,13 @@ struct Stats {
   int chain_short = 0;
   std::vector<std::string> chain_examples;
   std::vector<std::string> word_lines;
+  // typo fix
+  int typo_cases = 0;
+  int typo_fixed = 0;
+  int typo_wrong = 0;
+  int clean_sentences = 0;
+  int clean_false = 0;
+  std::vector<std::string> typo_examples;
 };
 
 std::string PreeditValue(const commands::Output& output) {
@@ -339,6 +346,7 @@ class Evaluator {
     // "all_s5": the same as "all" with five suggestions (the Windows default).
     shown_ = config_name_ == "all_s5" ? 5 : 3;
     config.set_suggestions_size(shown_);
+    if (pass_ == "typo") config.set_use_live_conversion(false);
     if (pass_ == "conv") {
       // Conversion accuracy: nothing learned from earlier cases.
       config.set_history_learning_level(config::Config::READ_ONLY);
@@ -471,6 +479,10 @@ class Evaluator {
       app_ = s.app;
       if (pass_ == "words") {
         Words();
+        return;
+      }
+      if (pass_ == "typo") {
+        TypoPass(sentences);
         return;
       }
       if (pass_ == "chain") {
@@ -814,6 +826,77 @@ class Evaluator {
     return sum == kana;
   }
 
+  // Automatic typo correction: slips of common phrases (how many are fixed,
+  // none fixed wrongly) and the clean text of the eval set (nothing must be
+  // "corrected").
+  void TypoPass(const std::vector<Sentence>& sentences) {
+    struct T {
+      const char* romaji;
+      const char* expected;  // what it should become when fixed
+    };
+    const T typos[] = {
+        {"arigatougosaimasu", "ありがとうございます"},
+        {"arigatougozamasu", "ありがとうございます"},
+        {"arigatougoaimasu", "ありがとうございます"},
+        {"arigatougozaiimasu", "ありがとうございます"},
+        {"arigatougosaimashita", "ありがとうございました"},
+        {"arigatougozaiamasita", "ありがとうございました"},
+        {"yorosikuonegaisiimasu", "よろしくおねがいします"},
+        {"yorosikuonegashiimasu", "よろしくおねがいします"},
+        {"yorosikuonegaimasu", "よろしくおねがいします"},
+        {"yorosikuonekaisimasu", "よろしくおねがいします"},
+        {"moushiwakegosaimasen", "もうしわけございません"},
+        {"ohayougosaimasu", "おはようございます"},
+        {"ohayougozaiimasu", "おはようございます"},
+        {"omedetougosaimasu", "おめでとうございます"},
+        {"onegaiitaishimasu", "おねがいいたします"},
+        {"kasikomariamasita", "かしこまりました"},
+        {"gotisousamaadesita", "ごちそうさまでした"},
+        {"sakihodohaarigatougosaimasita", "さきほどはありがとうございました"},
+        {"gokakuninkudazai", "ごかくにんください"},
+        {"arigatougozaimausu", "ありがとうございます"},
+    };
+    for (const T& t : typos) {
+      ++stats_.typo_cases;
+      bool notice = false;
+      commands::Output out;
+      for (const char* c = t.romaji; *c != '\0'; ++c) {
+        out = SendChar(*c);
+        if (out.notice().find("直しました") != std::string::npos) notice = true;
+      }
+      const std::string text = PreeditValue(out);
+      if (notice && text == t.expected) {
+        ++stats_.typo_fixed;
+      } else if (notice) {
+        ++stats_.typo_wrong;
+      }
+      if (stats_.typo_examples.size() < 24) {
+        stats_.typo_examples.push_back(
+            absl::StrCat(t.romaji, " -> ", text, notice ? " (fixed)" : ""));
+      }
+      SendSpecial(commands::KeyEvent::ESCAPE);
+      SendSpecial(commands::KeyEvent::ESCAPE);
+    }
+    for (const Sentence& s : sentences) {
+      if (s.tokens.empty()) continue;
+      ++stats_.clean_sentences;
+      bool fired = false;
+      for (const Token& tok : s.tokens) {
+        for (const Group& g : tok.groups) {
+          for (const char c : g.romaji) {
+            const commands::Output out = SendChar(c);
+            if (out.notice().find("直しました") != std::string::npos) {
+              fired = true;
+            }
+          }
+        }
+      }
+      if (fired) ++stats_.clean_false;
+      SendSpecial(commands::KeyEvent::ESCAPE);
+      SendSpecial(commands::KeyEvent::ESCAPE);
+    }
+  }
+
   // Vulgar / slang words must convert to their usual form when the whole
   // reading is typed, and must not pop up before that.
   void Words() {
@@ -1049,7 +1132,11 @@ int main(int argc, char** argv) {
 
   std::string line = absl::StrCat("config=", config, " pass=", pass);
   if (!tag.empty()) absl::StrAppend(&line, " tag=", tag);
-  if (pass == "chain") {
+  if (pass == "typo") {
+    absl::StrAppend(&line, " typos=", s.typo_cases, " fixed=", s.typo_fixed,
+                    " wrong=", s.typo_wrong, " clean_sentences=",
+                    s.clean_sentences, " false_corrections=", s.clean_false);
+  } else if (pass == "chain") {
     absl::StrAppend(&line, " chains=", s.chains, " steps=", s.chain_steps,
                     " repeats=", s.chain_repeats, " recent=", s.chain_recent,
                     " single_char=", s.chain_short);
@@ -1097,6 +1184,7 @@ int main(int argc, char** argv) {
     f << line << "\n";
     for (const std::string& c : s.chain_examples) f << "chain " << c << "\n";
     for (const std::string& c : s.word_lines) f << "word " << c << "\n";
+    for (const std::string& c : s.typo_examples) f << "typo " << c << "\n";
   }
   return 0;
 }

@@ -455,5 +455,80 @@ TEST_F(RunWithYouSessionTest, LearnedNoticeGoesToTheOutputOnce) {
   EXPECT_FALSE(command.output().has_notice());
 }
 
+std::string PreeditText(const commands::Output& output) {
+  std::string out;
+  for (const auto& segment : output.preedit().segment()) {
+    out += segment.value();
+  }
+  return out;
+}
+
+// sakiyomi: obvious typos of very common phrases are corrected; one Backspace
+// gives back what was typed and the pair is never corrected again.
+TEST_F(RunWithYouSessionTest, ObviousTypoIsCorrectedAndCanBeTakenBack) {
+  prediction::TypoFix::Clear();
+  prediction::TypoFix::SetPersistenceEnabled(false);
+  config::Config config = config_;
+  config.set_use_live_conversion(false);
+  config.set_run_with_you_typo_fix(true);
+  session_->SetConfig(config);
+
+  const auto key = [&](char c, commands::Command* command) {
+    command->Clear();
+    command->mutable_input()->set_type(commands::Input::SEND_KEY);
+    command->mutable_input()->mutable_key()->set_key_code(c);
+    session_->SendKey(command);
+  };
+  const auto type_phrase = [&](commands::Command* command) {
+    command->Clear();
+    for (const char c : std::string("arigatougosaimasu")) key(c, command);
+  };
+
+  commands::Command command;
+  type_phrase(&command);
+  EXPECT_EQ(PreeditText(command.output()), "ありがとうございます");
+  EXPECT_NE(command.output().notice().find("直しました"), std::string::npos)
+      << Dump(command.output());
+
+  // Backspace: back to what was typed, and never again.
+  command.Clear();
+  command.mutable_input()->set_type(commands::Input::SEND_KEY);
+  command.mutable_input()->mutable_key()->set_special_key(
+      commands::KeyEvent::BACKSPACE);
+  session_->SendKey(&command);
+  EXPECT_EQ(PreeditText(command.output()), "ありがとうごさいます");
+  EXPECT_NE(command.output().notice().find("次からこの直し方はしません"),
+            std::string::npos);
+  command.Clear();
+  command.mutable_input()->set_type(commands::Input::SEND_KEY);
+  command.mutable_input()->mutable_key()->set_special_key(
+      commands::KeyEvent::ESCAPE);
+  session_->SendKey(&command);
+  command.Clear();
+  command.mutable_input()->set_type(commands::Input::SEND_KEY);
+  command.mutable_input()->mutable_key()->set_special_key(
+      commands::KeyEvent::ESCAPE);
+  session_->SendKey(&command);
+  type_phrase(&command);
+  EXPECT_EQ(PreeditText(command.output()), "ありがとうごさいます");
+  prediction::TypoFix::Clear();
+}
+
+// A phrase that is only half typed, a clean phrase and a name are left alone.
+TEST(TypoFixTest, OnlyObviousSlipsOfCompletePhrases) {
+  prediction::TypoFixResult fix;
+  EXPECT_TRUE(prediction::TypoFix::Find("ありがとうごさいます", &fix));
+  EXPECT_EQ(fix.to, "ありがとうございます");
+  EXPECT_TRUE(prediction::TypoFix::Find("よろしくおねがしいます", &fix));
+  EXPECT_EQ(fix.to, "よろしくおねがいします");
+  EXPECT_FALSE(prediction::TypoFix::Find("ありがとうございます", &fix));
+  EXPECT_FALSE(prediction::TypoFix::Find("ありがとうございま", &fix));
+  EXPECT_FALSE(prediction::TypoFix::Find("ありがとうござい", &fix));
+  EXPECT_FALSE(prediction::TypoFix::Find("おつかれさまでし", &fix));
+  EXPECT_FALSE(prediction::TypoFix::Find("たなかさんのいえ", &fix));
+  EXPECT_FALSE(prediction::TypoFix::Find("アリガトウゴサイマス", &fix));
+  EXPECT_FALSE(prediction::TypoFix::Find("ありがとうごさいますが", &fix));
+}
+
 }  // namespace
 }  // namespace mozc

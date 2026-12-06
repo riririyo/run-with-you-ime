@@ -346,6 +346,31 @@ std::string UnescapeField(absl::string_view text);
 // and e-mail addresses are not treated as secrets.
 bool LooksLikeSecret(absl::string_view text);
 
+// sakiyomi: conservative automatic typo correction. Only a typed hiragana
+// reading that is exactly one slip (substitution incl. dakuten, drop, insert,
+// transposition) away from one of ~70 very common long phrases, that is not a
+// phrase itself and that still ends like the phrase (so a phrase that is only
+// half typed is never touched).
+struct TypoFixResult {
+  std::string from;  // what was typed
+  std::string to;    // the phrase
+};
+
+class TypoFix {
+ public:
+  // True and `*out` set when `reading` should be corrected.
+  static bool Find(absl::string_view reading, TypoFixResult* out);
+  // Pairs the user took back: never corrected again.
+  static bool IsRejected(const TypoFixResult& fix);
+  static void Reject(const TypoFixResult& fix);
+  static size_t Load(absl::string_view tsv);
+  static std::string Serialize();
+  static void Clear();
+  static void MaybeLoadFile();
+  static void FlushIfDue(int64_t now, bool force);
+  static void SetPersistenceEnabled(bool enabled);
+};
+
 // sakiyomi: the one-line "覚えました" notice, waiting for the session to put
 // it into the output (Output.notice). Only the latest one is kept.
 void SetLearnedNotice(absl::string_view text);

@@ -9375,6 +9375,8 @@ bool Session::InsertCharacter(commands::Command* command) {
   const composer::Composer composer_before_insert = context_->composer();
   context_->mutable_composer()->InsertCharacterKeyEvent(key);
   ClearUndoContext();
+  typo_fix_undo_.reset();
+  MaybeApplyTypoFix();
 
   if (!was_live_conversion && !live_conversion_pending_ &&
       context_->composer().GetLength() == 1) {
@@ -11401,7 +11403,66 @@ bool Session::Delete(commands::Command* command) {
   return true;
 }
 
+// sakiyomi: an obvious typo of a very common phrase is corrected as soon as
+// the typed reading is a complete near-miss of it. The reading as typed is
+// kept for one Backspace.
+void Session::MaybeApplyTypoFix() {
+  const config::Config& config = context_->GetConfig();
+  if (!config.run_with_you_typo_fix() || config.incognito_mode() ||
+      context_->state() != ImeContext::COMPOSITION ||
+      context_->composer().GetInputMode() != transliteration::HIRAGANA ||
+      context_->composer().GetCursor() != context_->composer().GetLength() ||
+      context_->GetRequest().special_romanji_table() !=
+          commands::Request::DEFAULT_TABLE) {
+    return;
+  }
+  prediction::TypoFix::MaybeLoadFile();
+  prediction::TypoFixResult fix;
+  if (!prediction::TypoFix::Find(context_->composer().GetStringForPreedit(),
+                                 &fix) ||
+      prediction::TypoFix::IsRejected(fix)) {
+    return;
+  }
+  TypoFixUndo undo{context_->composer(), fix};
+  composer::Composer* composer = context_->mutable_composer();
+  composer->EditErase();
+  composer->InsertCharacterPreedit(fix.to);
+  typo_fix_undo_ = std::move(undo);
+  pending_session_notice_ =
+      "直しました：" + fix.from + " → " + fix.to + "（Backspaceで元に戻す）";
+}
+
+// One Backspace right after a correction gives back what was typed and the
+// pair is never corrected again.
+bool Session::MaybeRestoreTypoFix(commands::Command* command) {
+  if (!typo_fix_undo_.has_value()) return false;
+  TypoFixUndo undo = std::move(*typo_fix_undo_);
+  typo_fix_undo_.reset();
+  if (context_->state() != ImeContext::COMPOSITION ||
+      context_->composer().GetStringForPreedit() != undo.fix.to ||
+      context_->composer().GetCursor() != context_->composer().GetLength()) {
+    return false;
+  }
+  command->mutable_output()->set_consumed(true);
+  CancelLiveConversionForEditing();
+  *context_->mutable_composer() = undo.composer;
+  prediction::TypoFix::Reject(undo.fix);
+  prediction::TypoFix::FlushIfDue(0, /*force=*/true);
+  pending_session_notice_ = "次からこの直し方はしません";
+  ClearUndoContext();
+  if (MaybeStartLiveConversionAfterEditing(command)) {
+    return true;
+  }
+  if (Suggest(command->input())) {
+    Output(command);
+  } else {
+    OutputComposition(command);
+  }
+  return true;
+}
+
 bool Session::Backspace(commands::Command* command) {
+  if (MaybeRestoreTypoFix(command)) return true;
   DiscardPendingDirectCommitLearning(
       "backspace_after_direct_commit_learning");
   DiscardPendingZenzFeedback("backspace_after_pending_feedback");
@@ -12423,6 +12484,11 @@ std::string Session::ZenzTopicFromMemory(
 // sakiyomi: a "覚えました" notice prepared while this command committed
 // (rewriter Finish) goes to the client, which shows it for a moment.
 void Session::AttachLearnedNotice(commands::Command* command) {
+  if (!pending_session_notice_.empty()) {
+    command->mutable_output()->set_notice(std::move(pending_session_notice_));
+    pending_session_notice_.clear();
+    return;
+  }
   std::string notice = prediction::TakeLearnedNotice();
   if (notice.empty() || !context_->GetConfig().run_with_you_learn_notice()) {
     return;
