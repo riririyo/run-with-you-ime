@@ -1026,6 +1026,28 @@ The Wikipedia-derived (CC BY-SA) tables are replaced by tables generated from `s
 
 Zenz-on in CI: the Linux Zenz runtime is experimental, so no Zenz CI config.
 
+## Conservative automatic typo correction
+
+While typing hiragana, an obvious slip in a long, very common phrase is
+corrected (substitution, transposition, one letter dropped or added,
+including dakuten slips). It applies only when the typed reading is exactly
+one slip away from one of a short curated list of phrases, is at least 7
+characters long, and the last two characters are already right (so a
+half-typed longer phrase is left alone). Names, katakana, English and
+anything else are never touched.
+
+- A notice says what was fixed ("直しました：A → B（Backspaceで元に戻す）").
+  A toast is used instead of a highlight of the corrected part.
+- One Backspace right after the fix restores exactly what was typed, and
+  that pair is remembered (`typo_fix_rejected.tsv`) and never fixed again;
+  the notice "次からこの直し方はしません" appears.
+- Setting: config dialog checkbox (`run_with_you_typo_fix`, default on).
+- Code: `TypoFix` in `prediction/personal_memory.*`, hooks in
+  `session/session.cc` (`MaybeApplyTypoFix`, `MaybeRestoreTypoFix`).
+- Eval (`--pass=typo`, 300 sentences): 17 of 20 typed typos fixed, 0 wrong
+  fixes, 0 false corrections on the 300 clean sentences. The 3 misses are by
+  design (typo in the last two characters, or a phrase ending in "ん").
+
 ## Data licenses
 `src/data/continuation/*.inc`: built from text written for this project (BSD-3-Clause)
 and the Japanese sentences of Tatoeba (CC BY 2.0 FR, attribution in
