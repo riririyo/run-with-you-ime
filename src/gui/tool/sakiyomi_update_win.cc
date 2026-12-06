@@ -44,6 +44,7 @@
 
 #include <windows.h>
 #include <winhttp.h>
+#include <wininet.h>
 #include <wincrypt.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
@@ -51,8 +52,10 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <vector>
 
 #pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "wininet.lib")
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "user32.lib")
@@ -109,7 +112,8 @@ std::string Detail(const char* call, DWORD error) {
 bool HttpGetOnce(const std::string& url, const std::wstring& extra_headers,
                  const std::function<bool(const char*, DWORD)>& sink,
                  DWORD access_type, const std::wstring* named_proxy,
-                 std::string* detail, bool* failed_before_data) {
+                 bool set_protocols, std::string* detail,
+                 bool* failed_before_data) {
   *failed_before_data = true;
   const std::wstring wurl = Widen(url);
   URL_COMPONENTSW parts = {};
@@ -143,13 +147,15 @@ bool HttpGetOnce(const std::string& url, const std::wstring& extra_headers,
   // Ask for TLS 1.2 / 1.3 explicitly (older Windows 10 builds do not enable
   // them for WinHTTP by default). If 1.3 is not known to this Windows, 1.2
   // alone; if even that fails, keep the system default.
-  DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 |
-                    WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
-  if (!::WinHttpSetOption(session, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols,
-                          sizeof(protocols))) {
-    protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
-    ::WinHttpSetOption(session, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols,
-                       sizeof(protocols));
+  if (set_protocols) {
+    DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 |
+                      WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+    if (!::WinHttpSetOption(session, WINHTTP_OPTION_SECURE_PROTOCOLS,
+                            &protocols, sizeof(protocols))) {
+      protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+      ::WinHttpSetOption(session, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols,
+                         sizeof(protocols));
+    }
   }
 
   bool ok = false;
@@ -252,48 +258,234 @@ bool ResolveBrowserProxy(const std::string& url, std::wstring* proxy) {
   return !proxy->empty();
 }
 
+// Second way: WinINet (what Internet Explorer / many installers use).
+bool HttpGetWinInet(const std::string& url, const std::wstring& extra_headers,
+                    const std::function<bool(const char*, DWORD)>& sink,
+                    std::string* detail, bool* failed_before_data) {
+  *failed_before_data = true;
+  HINTERNET session = ::InternetOpenW(L"sakiyomi-update-check",
+                                      INTERNET_OPEN_TYPE_PRECONFIG, nullptr,
+                                      nullptr, 0);
+  if (session == nullptr) {
+    *detail = Detail("InternetOpen", ::GetLastError());
+    return false;
+  }
+  DWORD timeout = kTimeoutMs;
+  ::InternetSetOptionW(session, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout,
+                       sizeof(timeout));
+  ::InternetSetOptionW(session, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout,
+                       sizeof(timeout));
+  const std::wstring wurl = Widen(url);
+  HINTERNET file = ::InternetOpenUrlW(
+      session, wurl.c_str(), extra_headers.empty() ? nullptr : extra_headers.c_str(),
+      extra_headers.empty() ? 0 : static_cast<DWORD>(extra_headers.size()),
+      INTERNET_FLAG_SECURE | INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE |
+          INTERNET_FLAG_NO_UI,
+      0);
+  bool ok = false;
+  if (file == nullptr) {
+    *detail = Detail("InternetOpenUrl", ::GetLastError());
+  } else {
+    DWORD status = 0;
+    DWORD size = sizeof(status);
+    if (!::HttpQueryInfoW(file, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER,
+                          &status, &size, nullptr)) {
+      *detail = Detail("HttpQueryInfo", ::GetLastError());
+    } else if (status != 200) {
+      *detail = "HTTP " + std::to_string(status);
+      *failed_before_data = false;
+    } else {
+      ok = true;
+      char buffer[16384];
+      while (true) {
+        DWORD got = 0;
+        if (!::InternetReadFile(file, buffer, sizeof(buffer), &got)) {
+          *detail = Detail("InternetReadFile", ::GetLastError());
+          ok = false;
+          break;
+        }
+        if (got == 0) break;
+        *failed_before_data = false;
+        if (!sink(buffer, got)) {
+          *detail = "stopped (size limit or write error)";
+          ok = false;
+          break;
+        }
+      }
+    }
+    ::InternetCloseHandle(file);
+  }
+  ::InternetCloseHandle(session);
+  return ok;
+}
+
+// Third way: the curl.exe that comes with Windows 10 (1803) and later.
+// Only the URL (already checked to be https) and fixed header text are given
+// on the command line; nothing about the user.
+bool HttpGetCurl(const std::string& url, const std::wstring& extra_headers,
+                 const std::function<bool(const char*, DWORD)>& sink,
+                 std::string* detail, bool* failed_before_data) {
+  *failed_before_data = true;
+  wchar_t windir[MAX_PATH] = {};
+  if (::GetWindowsDirectoryW(windir, MAX_PATH) == 0) {
+    *detail = Detail("GetWindowsDirectory", ::GetLastError());
+    return false;
+  }
+  std::wstring curl = std::wstring(windir) + L"\\System32\\curl.exe";
+  BOOL wow64 = FALSE;
+  if (::IsWow64Process(::GetCurrentProcess(), &wow64) && wow64) {
+    curl = std::wstring(windir) + L"\\Sysnative\\curl.exe";  // 64-bit one
+  }
+  if (::GetFileAttributesW(curl.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    *detail = "curl.exe not found";
+    return false;
+  }
+  wchar_t temp_dir[MAX_PATH] = {};
+  wchar_t temp_file[MAX_PATH] = {};
+  if (::GetTempPathW(MAX_PATH, temp_dir) == 0 ||
+      ::GetTempFileNameW(temp_dir, L"sky", 0, temp_file) == 0) {
+    *detail = Detail("GetTempFileName", ::GetLastError());
+    return false;
+  }
+  // The headers of the callers are fixed strings of one line each.
+  std::wstring header = extra_headers;
+  while (!header.empty() && (header.back() == L'\r' || header.back() == L'\n')) {
+    header.pop_back();
+  }
+  const bool api_call = !header.empty();
+  std::wstring cmd = L"\"" + curl + L"\" -fsSL --proto =https "
+                     L"--proto-redir =https --connect-timeout 20 --max-time " +
+                     (api_call ? L"60" : L"900");
+  if (api_call) cmd += L" -H \"" + header + L"\"";
+  cmd += L" -o \"" + std::wstring(temp_file) + L"\" \"" + Widen(url) + L"\"";
+
+  STARTUPINFOW si = {};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION pi = {};
+  std::vector<wchar_t> mutable_cmd(cmd.begin(), cmd.end());
+  mutable_cmd.push_back(L'\0');
+  if (!::CreateProcessW(nullptr, mutable_cmd.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    *detail = Detail("CreateProcess curl", ::GetLastError());
+    ::DeleteFileW(temp_file);
+    return false;
+  }
+  const DWORD waited = ::WaitForSingleObject(pi.hProcess, api_call ? 70000 : 960000);
+  DWORD exit_code = 1;
+  if (waited != WAIT_OBJECT_0) {
+    ::TerminateProcess(pi.hProcess, 1);
+    *detail = "curl timed out";
+  } else {
+    ::GetExitCodeProcess(pi.hProcess, &exit_code);
+    if (exit_code != 0) *detail = "curl exit " + std::to_string(exit_code);
+  }
+  ::CloseHandle(pi.hThread);
+  ::CloseHandle(pi.hProcess);
+
+  bool ok = false;
+  if (waited == WAIT_OBJECT_0 && exit_code == 0) {
+    HANDLE f = ::CreateFileW(temp_file, GENERIC_READ, FILE_SHARE_READ, nullptr,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) {
+      *detail = Detail("open curl output", ::GetLastError());
+    } else {
+      ok = true;
+      char buffer[16384];
+      while (true) {
+        DWORD got = 0;
+        if (!::ReadFile(f, buffer, sizeof(buffer), &got, nullptr)) {
+          *detail = Detail("read curl output", ::GetLastError());
+          ok = false;
+          break;
+        }
+        if (got == 0) break;
+        *failed_before_data = false;
+        if (!sink(buffer, got)) {
+          *detail = "stopped (size limit or write error)";
+          ok = false;
+          break;
+        }
+      }
+      ::CloseHandle(f);
+    }
+  }
+  ::DeleteFileW(temp_file);
+  return ok;
+}
+
 // GET `url` (https only). The body goes to `sink`, which returns false to
 // stop (too big). Returns true only for HTTP 200 and a complete body. On
-// failure `*detail` says which call failed (with GetLastError) or the HTTP
-// status. It follows the system proxy settings (automatic detection first);
-// if that fails before any data arrived, it tries once more with the default
-// (netsh winhttp) proxy settings.
+// failure `*detail` lists every attempt with its error. The ways, in order
+// (each is tried only while no data has reached `sink` yet):
+//   1. WinHTTP with the system proxy settings (automatic detection), TLS 1.2/1.3
+//   2. WinHTTP with the default (netsh winhttp) proxy, system TLS defaults
+//   3. WinHTTP direct, system TLS defaults
+//   4. WinHTTP with the proxy of the user's Internet options (manual / PAC)
+//   5. WinINet
+//   6. curl.exe of Windows
 bool HttpGet(const std::string& url, const std::wstring& extra_headers,
              const std::function<bool(const char*, DWORD)>& sink,
              std::string* detail) {
+  if (url.rfind("https://", 0) != 0) {
+    *detail = "not https";
+    return false;
+  }
+  std::string all;
+  const auto note = [&all](const char* name, const std::string& d) {
+    if (!all.empty()) all += " / ";
+    all += std::string(name) + ": " + d;
+  };
   bool before_data = true;
+  std::string d;
   if (HttpGetOnce(url, extra_headers, sink,
-                  WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, detail,
+                  WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, true, &d,
                   &before_data)) {
     return true;
   }
-  if (!before_data) return false;
-  std::string first = *detail;
-  if (HttpGetOnce(url, extra_headers, sink, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                  nullptr, detail, &before_data)) {
-    return true;
-  }
-  // Report the first failure (the one with the system settings), and the
-  // second one if it differs.
-  if (*detail != first) first += " / " + *detail;
+  note("WinHTTP", d);
   if (!before_data) {
-    *detail = first;
+    *detail = all;
     return false;
   }
-  // Last try: the proxy of the user's Internet options (manual proxy or PAC
-  // script), which is what the browser uses.
+  if (HttpGetOnce(url, extra_headers, sink, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                  nullptr, false, &d, &before_data)) {
+    return true;
+  }
+  note("WinHTTP default proxy, system TLS", d);
+  if (!before_data) {
+    *detail = all;
+    return false;
+  }
+  if (HttpGetOnce(url, extra_headers, sink, WINHTTP_ACCESS_TYPE_NO_PROXY,
+                  nullptr, false, &d, &before_data)) {
+    return true;
+  }
+  note("WinHTTP direct", d);
+  if (!before_data) {
+    *detail = all;
+    return false;
+  }
   std::wstring proxy;
   if (ResolveBrowserProxy(url, &proxy)) {
-    std::string third;
     if (HttpGetOnce(url, extra_headers, sink, WINHTTP_ACCESS_TYPE_NAMED_PROXY,
-                    &proxy, &third, &before_data)) {
+                    &proxy, true, &d, &before_data)) {
       return true;
     }
-    first += " / browser proxy: " + third;
-  } else {
-    first += " / no browser proxy";
+    note("browser proxy", d);
+    if (!before_data) {
+      *detail = all;
+      return false;
+    }
   }
-  *detail = first;
+  if (HttpGetWinInet(url, extra_headers, sink, &d, &before_data)) return true;
+  note("WinINet", d);
+  if (!before_data) {
+    *detail = all;
+    return false;
+  }
+  if (HttpGetCurl(url, extra_headers, sink, &d, &before_data)) return true;
+  note("curl", d);
+  *detail = all;
   return false;
 }
 
