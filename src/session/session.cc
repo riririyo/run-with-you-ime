@@ -280,7 +280,10 @@ constexpr uint32_t kMinLiveConversionMinKeyLength = 1;
 constexpr uint32_t kMaxLiveConversionMinKeyLength = 20;
 
 constexpr uint32_t kDefaultZenzLiveCorrectionDelayMsec = 700;
-constexpr uint32_t kDefaultZenzLiveCorrectionTimeoutMsec = 180;
+// sakiyomi: 500 (was 180). The correction is asynchronous (typing never waits
+// for it); with 180 ms about a quarter of long sentences timed out in the CI
+// measurement (see SAKIYOMI.md). Applies when the user has not set the value.
+constexpr uint32_t kDefaultZenzLiveCorrectionTimeoutMsec = 500;
 constexpr uint32_t kDefaultZenzLiveCorrectionPollMsec = 24;
 constexpr uint32_t kDefaultZenzLiveCorrectionMinKeyLength = 2;
 constexpr uint32_t kDefaultZenzDeferredPresentationTimeoutMsec = 300;

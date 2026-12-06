@@ -503,7 +503,7 @@ message Config {
       [default = 250];
 
   // Timeout in milliseconds for one zenz live correction request.
-  optional uint32 zenz_live_correction_timeout_msec = 1005 [default = 180];
+  optional uint32 zenz_live_correction_timeout_msec = 1005 [default = 500];
 
   // Minimum reading length in Unicode characters before zenz is allowed to run.
   optional uint32 zenz_live_correction_min_key_length = 1006 [default = 2];

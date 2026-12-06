@@ -1200,6 +1200,30 @@ costs cannot prefer AI. A suffix-class entry (`words.tsv`, 接尾一般) did not
 the result either and was reverted. Getting the compounds right needs context
 (Zenz or learning), not another entry.
 
+## Round 8: proper-noun rule, Zenz timeout
+
+**Proper nouns (`ZenzAdoptionPolicy::Decide`).** Upstream drops a Zenz answer that
+no longer contains a dictionary proper noun selected by Mozc (前田). Now such a
+name may be replaced when (a) the user has not used it (not in the text around the
+cursor, not in the topic memory, not chosen before for this reading in this
+application: `Session::MarkZenzNamesKnownToUser`, `known_to_user`), it is not a
+verified full personal name, and (b) in the Mozc result it is followed directly by
+a kanji that is not a name ending (前田|鶏卵; 市 / 駅 / 先 ... are endings). Names
+followed by さん / kana, and every known name, stay protected. Numbers (live exact
+%, Zenz on, 180 ms): reported sentences 50.0 -> 62.5, own 95.2 -> 95.5, colloquial
+train 87.3 -> 88.1; the new `names` control set (33 sentences with a surname
+intended, 93.9 % with Zenz off) stays 93.9; AJIMEE and the rest unchanged.
+
+**Timeout.** The correction is asynchronous (`AdvancePendingZenzLiveCorrection`:
+the request goes to a worker thread, the key returns at once, a 24 ms poll
+callback picks the answer up; the session waits at most max(timeout, 3 s)), so a
+longer timeout never blocks typing. Sweep on the CI runner (live exact %, AJIMEE
+set, requests timed out): 180 ms 79.3 (16), 300 ms 81.6 (0), 500 / 800 / 1000 ms
+81.6 (0); the other sets do not change. In an earlier, slower run 180 ms timed out
+45 of 161 long sentences. Default is now **500 ms** (was 180) when the user has not
+set `zenz_live_correction_timeout_msec`; the setting is not in the dialog, so
+nobody is affected who did not edit the config by hand.
+
 ## Data licenses
 `src/data/continuation/*.inc`: built from text written for this project (BSD-3-Clause)
 and the Japanese sentences of Tatoeba (CC BY 2.0 FR, attribution in
