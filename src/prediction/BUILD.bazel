@@ -224,6 +224,7 @@ mozc_cc_library(
     hdrs = ["dictionary_predictor.h"],
     deps = [
         ":app_tone",
+        ":topic_clusters",
         ":topic_memory",
         ":continuation_decoder",
         ":small_lm",
@@ -1035,6 +1036,29 @@ mozc_cc_test(
     srcs = ["topic_memory_test.cc"],
     deps = [
         ":topic_memory",
+        "//testing:gunit_main",
+    ],
+)
+
+mozc_cc_library(
+    name = "topic_clusters",
+    srcs = [
+        "topic_clusters.cc",
+        "//data/continuation:topic_clusters.inc",
+    ],
+    hdrs = ["topic_clusters.h"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":topic_memory",
+        "@com_google_absl//absl/strings:string_view",
+    ],
+)
+
+mozc_cc_test(
+    name = "topic_clusters_test",
+    srcs = ["topic_clusters_test.cc"],
+    deps = [
+        ":topic_clusters",
         "//testing:gunit_main",
     ],
 )

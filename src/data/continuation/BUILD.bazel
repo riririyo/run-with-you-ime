@@ -9,4 +9,5 @@ exports_files([
     "tone_words.inc",
     "english_words.inc",
     "typo_words.inc",
+    "topic_clusters.inc",
 ])

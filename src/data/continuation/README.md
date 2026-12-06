@@ -34,6 +34,11 @@ list stays empty unless several signals agree).
 
 Tone tables (hand written, no user data, same license as the project):
 
+- `topic_clusters.inc` word -> fine / coarse topic cluster id of the 100,000
+  most common kanji and katakana words (about 2 MB). Built by
+  `gen_topic_clusters.py` from chiVe v1.3 mc90 (Apache License 2.0, NINJAL and
+  Works Applications; https://github.com/WorksApplications/chiVe), k-means over
+  its vectors. Only cluster ids are kept, not the vectors.
 - `app_tone_apps.inc`   application executable name -> tone
 - `app_tone_titles.inc` browser window title keyword -> tone
 - `tone_words.inc`      tone -> endings / closing phrases that get a bonus

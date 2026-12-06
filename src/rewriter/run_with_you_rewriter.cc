@@ -47,6 +47,7 @@
 #include "converter/segments.h"
 #include "prediction/app_tone.h"
 #include "prediction/personal_memory.h"
+#include "prediction/topic_clusters.h"
 #include "prediction/topic_memory.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
@@ -425,9 +426,8 @@ bool PreferTopicHomophones(const ConversionRequest& request,
   if (TopicMemory::Global().size() == 0) return false;
   const std::string app =
       AppTone::NormalizeExeName(request.context().application_exe_name());
-  const std::unordered_map<std::string, double> evidence =
-      TopicMemory::KanjiEvidence(
-          TopicMemory::Global().Topics(NowSeconds(), 32, app));
+  const prediction::TopicEvidence evidence = prediction::TopicClusters::BuildEvidence(
+      TopicMemory::Global().Topics(NowSeconds(), 32, app));
   if (evidence.empty()) return false;
   bool changed = false;
   for (size_t s = 0; s < segments->conversion_segments_size(); ++s) {
@@ -436,7 +436,8 @@ bool PreferTopicHomophones(const ConversionRequest& request,
     if (n < 2) continue;
     const converter::Candidate& top = segment->candidate(0);
     if (top.attributes & converter::Attribute::COMMAND_CANDIDATE) continue;
-    const int top_score = top.cost - TopicMemory::KanjiBonus(top.value, evidence);
+    const int top_score =
+        top.cost - prediction::TopicClusters::Bonus(top.value, evidence);
     int best = 0;
     int best_score = top_score;
     for (size_t i = 1; i < n; ++i) {
@@ -446,7 +447,7 @@ bool PreferTopicHomophones(const ConversionRequest& request,
                           converter::Attribute::NO_MODIFICATION)) {
         continue;
       }
-      const int bonus = TopicMemory::KanjiBonus(c.value, evidence);
+      const int bonus = prediction::TopicClusters::Bonus(c.value, evidence);
       if (bonus == 0) continue;
       const int score = c.cost - bonus;
       if (score < best_score) {

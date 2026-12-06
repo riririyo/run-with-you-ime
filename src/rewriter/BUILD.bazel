@@ -1637,6 +1637,7 @@ mozc_cc_library(
         "//converter:segments",
         "//prediction:app_tone",
         "//prediction:personal_memory",
+        "//prediction:topic_clusters",
         "//prediction:topic_memory",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
