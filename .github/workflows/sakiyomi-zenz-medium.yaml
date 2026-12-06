@@ -87,11 +87,13 @@ jobs:
           cd ~/llama/src
           # unknown pre-tokenizer hash: treat as plain gpt-2 (as the small model's GGUF does)
           python - <<'PY'
-          import re
-          p = "convert_hf_to_gguf.py"
-          s = open(p, encoding="utf-8").read()
-          s = s.replace('raise NotImplementedError("BPE pre-tokenizer was not recognized - update get_vocab_base_pre()")', 'res = "gpt-2"')
-          open(p, "w", encoding="utf-8").write(s)
+          import glob
+          for p in ["convert_hf_to_gguf.py"] + glob.glob("conversion/*.py"):
+              s = open(p, encoding="utf-8").read()
+              n = s.replace('raise NotImplementedError("BPE pre-tokenizer was not recognized - update get_vocab_base_pre()")', 'res = "gpt-2"')
+              if n != s:
+                  print("patched", p)
+                  open(p, "w", encoding="utf-8").write(n)
           PY
           python convert_hf_to_gguf.py "$RUNNER_TEMP/medium_hf" --outfile "$RUNNER_TEMP/medium-f16.gguf" --outtype f16
           ~/llama/bin/llama-quantize "$RUNNER_TEMP/medium-f16.gguf" "$RUNNER_TEMP/medium.gguf" Q5_K_M
