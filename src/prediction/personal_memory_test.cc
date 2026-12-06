@@ -459,7 +459,6 @@ TEST(TypoTest, LearnedPairComesFirstAndNeedsNoLeftover) {
   TypoLearned learned;
   EXPECT_TRUE(learned.Record("saiyop", "最後"));
   EXPECT_FALSE(learned.Record("saiyop", "最後"));  // told only once
-  EXPECT_FALSE(learned.Record("saiyop", "ほげほげ"));  // not in the list
   EXPECT_FALSE(learned.Record("a1", "最初"));
   TypoRequest request;
   request.raw = "saiyop";

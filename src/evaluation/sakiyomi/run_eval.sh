@@ -53,6 +53,7 @@ rm -rf "$prof"
 CONV_OWN=evaluation/sakiyomi/data/conv_set.tsv
 CONV_GIB=evaluation/sakiyomi/data/conv_gibberish.tsv
 CONV_COL=evaluation/sakiyomi/data/conv_colloquial.tsv
+CONV_AI=evaluation/sakiyomi/data/conv_ai.tsv
 for c in off all all_live1 all_live2 all_live3; do
   prof=$(mktemp -d)
   "$BIN" --pass=conv --config="$c" --conv_set="$CONV_OWN" --conv_name=own \
@@ -64,6 +65,10 @@ for c in off all all_live1 all_live2 all_live3; do
   rm -rf "$prof"
   prof=$(mktemp -d)
   "$BIN" --pass=conv --config="$c" --conv_set="$CONV_COL" --conv_name=colloquial \
+    --profile="$prof" --out="$RAW" $EXTRA >/dev/null
+  rm -rf "$prof"
+  prof=$(mktemp -d)
+  "$BIN" --pass=conv --config="$c" --conv_set="$CONV_AI" --conv_name=ai \
     --profile="$prof" --out="$RAW" $EXTRA >/dev/null
   rm -rf "$prof"
   if [ -n "${SAKIYOMI_AJIMEE_SET:-}" ] && [ -s "${SAKIYOMI_AJIMEE_SET}" ]; then

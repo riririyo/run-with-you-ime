@@ -210,7 +210,7 @@ void NoteRecentRaw(const std::string& app, const std::string& raw, int64_t now) 
   for (const RecentRaw& r : list) {
     if (r.raw == raw) return;
   }
-  if (list.size() >= 6) list.erase(list.begin());
+  if (list.size() >= 12) list.erase(list.begin());
   list.push_back({raw, now});
 }
 
@@ -590,9 +590,10 @@ bool RunWithYouRewriter::Rewrite(const ConversionRequest& request,
       }
       const std::vector<TypoSuggestion> found =
           prediction::SuggestTypos(typo, TypoLearned::Global());
-      if (typo.has_leftover || !found.empty()) {
-        NoteRecentRaw(app, raw, NowSeconds());
-      }
+      // Every typed word is remembered (RAM, 180 s, per application): the slip
+      // is often a plain kana word (つぺっく) that never shows a leftover
+      // letter, and it is only learned if the next commit is a near miss.
+      NoteRecentRaw(app, raw, NowSeconds());
       size_t index = 1;
       for (const TypoSuggestion& t : found) {
         bool present = false;
@@ -721,10 +722,21 @@ void LearnTypos(const ConversionRequest& request, const Segments& segments) {
     recent = it->second;
   }
   constexpr int64_t kWindowSeconds = 180;
+  std::vector<std::string> typed_correctly;
   for (const Segment& segment : segments.conversion_segments()) {
     if (segment.candidates_size() == 0) continue;
     const std::string& value = segment.candidate(0).value;
-    const std::vector<std::string> typings = prediction::TypoRomajiOf(value);
+    std::vector<std::string> typings = prediction::TypoRomajiOf(value);
+    // Any committed word: its reading as romaji is what the slip is compared
+    // with (スペック <- つぺっく). Only readings of 3+ kana, nothing else.
+    if (segment.candidate(0).key.empty() ? segment.key().size() >= 9
+                                         : segment.candidate(0).key.size() >= 9) {
+      const std::string reading_romaji = prediction::NormalizeRomaji(
+          prediction::KanaToRomaji(segment.candidate(0).key.empty()
+                                       ? segment.key()
+                                       : segment.candidate(0).key));
+      if (!reading_romaji.empty()) typings.push_back(reading_romaji);
+    }
     if (typings.empty()) continue;
     for (const RecentRaw& r : recent) {
       if (now - r.at > kWindowSeconds) continue;
@@ -732,7 +744,11 @@ void LearnTypos(const ConversionRequest& request, const Segments& segments) {
       const int limit = typed.size() >= 5 ? 4 : 2;
       for (const std::string& typing : typings) {
         const int cost = prediction::TypoDistance(typed, typing, limit);
-        if (cost == 0 || cost > limit) continue;
+        if (cost == 0) {
+          typed_correctly.push_back(r.raw);  // this typing was committed itself
+          break;
+        }
+        if (cost > limit) continue;
         if (TypoLearned::Global().Record(r.raw, value) &&
             request.config().run_with_you_learn_notice()) {
           SetNotice("覚えました：" + r.raw + " → " + value + "（打ち間違い）");
@@ -740,6 +756,18 @@ void LearnTypos(const ConversionRequest& request, const Segments& segments) {
         break;
       }
     }
+  }
+  if (!typed_correctly.empty()) {
+    std::lock_guard<std::mutex> lock(RecentMutex());
+    auto& list = RecentRaws()[app];
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const RecentRaw& r) {
+                                return std::find(typed_correctly.begin(),
+                                                 typed_correctly.end(),
+                                                 r.raw) !=
+                                       typed_correctly.end();
+                              }),
+               list.end());
   }
   TypoLearned::FlushIfDue(now, /*force=*/false);
 }
