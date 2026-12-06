@@ -1928,7 +1928,7 @@ bool IsTwoHiraganaCharSpan(absl::string_view text) {
 
 namespace {
 // Cost lowered for noun -> verb / adjective transitions (0 = off).
-constexpr int kNounVerbDiscount = 0;
+constexpr int kNounVerbDiscount = 800;
 }  // namespace
 
 ImmutableConverter::ImmutableConverter(const engine::Modules& modules)
