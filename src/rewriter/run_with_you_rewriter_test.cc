@@ -32,6 +32,9 @@
 #include <string>
 #include <vector>
 
+#include <cstdint>
+#include "absl/time/time.h"
+#include "base/clock.h"
 #include "base/file/temp_dir.h"
 #include "base/system_util.h"
 #include "composer/composer.h"
@@ -39,6 +42,7 @@
 #include "converter/candidate.h"
 #include "converter/segments.h"
 #include "prediction/personal_memory.h"
+#include "prediction/topic_memory.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "request/conversion_request.h"
@@ -53,6 +57,10 @@ using ::mozc::prediction::CopyHistory;
 using ::mozc::prediction::MyInfo;
 using ::mozc::prediction::NumberStylePrefs;
 using ::mozc::prediction::TypoLearned;
+
+int64_t ContinuationNow() {
+  return absl::ToUnixSeconds(Clock::GetAbslTime());
+}
 
 class RunWithYouRewriterTest : public ::testing::Test {
  protected:
@@ -179,6 +187,46 @@ TEST_F(RunWithYouRewriterTest, EnglishWordFromRomaji) {
       Request(ConversionRequest::CONVERSION, "winword.exe", "", "meeting",
               config),
       &off));
+}
+
+TEST_F(RunWithYouRewriterTest, HomophoneSharingAKanjiWithTheTopicWins) {
+  config::Config config;
+  prediction::TopicMemory& memory = prediction::TopicMemory::Global();
+  memory.Clear();
+  const auto build = [&]() {
+    // 分量 is 2316 cheaper than 文量 in the dictionary.
+    Segments segments = OneSegment("ぶんりょう", {"分量", "文量", "豊量"});
+    segments.mutable_conversion_segment(0)->mutable_candidate(0)->cost = 4974;
+    segments.mutable_conversion_segment(0)->mutable_candidate(1)->cost = 7290;
+    segments.mutable_conversion_segment(0)->mutable_candidate(2)->cost = 9000;
+    return segments;
+  };
+  const auto run = [&](Segments* segments) {
+    rewriter_.Rewrite(
+        Request(ConversionRequest::CONVERSION, "", "", "", config), segments);
+  };
+  // Nothing typed before: the dictionary order stays.
+  Segments none = build();
+  run(&none);
+  EXPECT_EQ(Values(none).front(), "分量");
+  // After 文章 (just now) 文量 comes first.
+  memory.Record("文章を書く", ContinuationNow(), "");
+  Segments after = build();
+  run(&after);
+  EXPECT_EQ(Values(after).front(), "文量");
+  // Unrelated topic: untouched.
+  memory.Clear();
+  memory.Record("会議の資料", ContinuationNow(), "");
+  Segments unrelated = build();
+  run(&unrelated);
+  EXPECT_EQ(Values(unrelated).front(), "分量");
+  // A topic older than 30 minutes is forgotten.
+  memory.Clear();
+  memory.Record("文章を書く", ContinuationNow() - 31 * 60, "");
+  Segments old = build();
+  run(&old);
+  EXPECT_EQ(Values(old).front(), "分量");
+  memory.Clear();
 }
 
 TEST_F(RunWithYouRewriterTest, ChoiceIsRememberedPerApplication) {

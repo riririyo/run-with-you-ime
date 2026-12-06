@@ -94,6 +94,23 @@ class TopicMemory {
   std::vector<std::pair<std::string, double>> Topics(
       int64_t now_seconds, size_t limit, absl::string_view app = "") const;
 
+  // Kanji-sharing evidence for homophone choice. For each ordinary kanji of
+  // the live topic words the weights of the (distinct) words containing it
+  // are summed: 文 from 文章 and 文字 gives about 2. Very common kanji that
+  // say nothing about a topic (的, 者, 人, 中...) are left out.
+  static std::unordered_map<std::string, double> KanjiEvidence(
+      const std::vector<std::pair<std::string, double>>& topics);
+
+  // Cost bonus (0 = none) for a homophone candidate `value`: the best kanji
+  // it shares with the topic. Needs evidence of at least kMinKanjiEvidence
+  // (one fresh word, or older / several words adding up).
+  static constexpr double kMinKanjiEvidence = 0.9;
+  static constexpr int kKanjiBonusPerEvidence = 2400;
+  static constexpr int kMaxKanjiBonus = 3500;
+  static int KanjiBonus(
+      absl::string_view value,
+      const std::unordered_map<std::string, double>& evidence);
+
   void Clear();
   size_t size() const;
 

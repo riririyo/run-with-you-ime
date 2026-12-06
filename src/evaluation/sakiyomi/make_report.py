@@ -36,11 +36,15 @@ def main():
   chains = {}
   words = []
   typos = []
+  homos = []
   fails = []
   last_chain_config = None
   with open(sys.argv[1], encoding="utf-8") as f:
     for line in f:
       line = line.rstrip("\n")
+      if line.startswith("homo "):
+        homos.append(line[5:])
+        continue
       if line.startswith("typo "):
         typos.append(line[5:])
         continue
@@ -125,6 +129,20 @@ def main():
       for e in examples[:6]:
         out.append("- " + e)
       out.append("")
+  hr = [r for r in rows if r.get("pass") == "homo"]
+  if hr:
+    r = hr[0]
+    out.append("### Homophones after a related sentence (topic)\n")
+    out.append("Space conversion of a homophone, first without and then with "
+               "a related sentence in the 30-minute topic memory. Target "
+               "first: %s of %s without topic, %s of %s with topic; "
+               "controls (usual answer must stay): %s of %s.\n" % (
+                   r.get("without_topic_hit"), r.get("cases"),
+                   r.get("with_topic_hit"), r.get("cases"),
+                   r.get("controls_ok"), r.get("controls")))
+    for h in homos:
+      out.append("- " + h)
+    out.append("")
   tr = [r for r in rows if r.get("pass") == "typo"]
   if tr:
     r = tr[0]

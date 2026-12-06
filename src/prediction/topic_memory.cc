@@ -286,6 +286,58 @@ std::vector<std::pair<std::string, double>> TopicMemory::Topics(
   return result;
 }
 
+std::unordered_map<std::string, double> TopicMemory::KanjiEvidence(
+    const std::vector<std::pair<std::string, double>>& topics) {
+  // Kanji that appear in very many words and so carry no topic.
+  static const char* const kCommon[] = {
+      "的", "者", "性", "化", "人", "中", "大", "小", "時", "日", "本", "今",
+      "事", "物", "年", "月", "数", "分", "出", "入", "上", "下", "合", "会",
+      "社", "用", "方", "地", "実", "自", "気", "目", "手", "前", "後", "間",
+      "同", "新", "高", "長", "不", "無", "一", "二", "三", "何", "場", "所"};
+  std::unordered_map<std::string, double> evidence;
+  for (const auto& [word, weight] : topics) {
+    // Distinct kanji of this word (one word counts once per kanji).
+    std::vector<std::string> seen;
+    for (size_t i = 0; i + 2 < word.size();) {
+      const unsigned char c = static_cast<unsigned char>(word[i]);
+      const size_t len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+      if (len == 3 && i + 3 <= word.size() && c >= 0xE4 && c <= 0xE9) {
+        const std::string ch = word.substr(i, 3);
+        bool common = false;
+        for (const char* k : kCommon) {
+          if (ch == k) common = true;
+        }
+        if (!common &&
+            std::find(seen.begin(), seen.end(), ch) == seen.end()) {
+          seen.push_back(ch);
+          evidence[ch] += weight;
+        }
+      }
+      i += len;
+    }
+  }
+  return evidence;
+}
+
+int TopicMemory::KanjiBonus(
+    absl::string_view value,
+    const std::unordered_map<std::string, double>& evidence) {
+  if (evidence.empty()) return 0;
+  double best = 0.0;
+  for (size_t i = 0; i + 2 < value.size();) {
+    const unsigned char c = static_cast<unsigned char>(value[i]);
+    const size_t len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+    if (len == 3 && i + 3 <= value.size() && c >= 0xE4 && c <= 0xE9) {
+      const auto it = evidence.find(std::string(value.substr(i, 3)));
+      if (it != evidence.end()) best = std::max(best, it->second);
+    }
+    i += len;
+  }
+  if (best < kMinKanjiEvidence) return 0;
+  return std::min(kMaxKanjiBonus,
+                  static_cast<int>(best * kKanjiBonusPerEvidence));
+}
+
 void TopicMemory::Clear() {
   std::lock_guard<std::mutex> lock(mutex_);
   words_.clear();

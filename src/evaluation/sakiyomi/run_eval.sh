@@ -89,6 +89,10 @@ prof=$(mktemp -d)
 "$BIN" --eval_set="$SET" --profile="$prof" --config=all --pass=typo \
   --out="$RAW" $EXTRA >/dev/null
 rm -rf "$prof"
+prof=$(mktemp -d)
+"$BIN" --eval_set="$SET" --profile="$prof" --config=all --pass=homo \
+  --out="$RAW" $EXTRA >/dev/null
+rm -rf "$prof"
 python3 -I evaluation/sakiyomi/make_report.py "$RAW" > "$REPORT"
 [ -n "$SKIPPED" ] && echo "Skipped: $SKIPPED" >> "$REPORT"
 cat "$REPORT"

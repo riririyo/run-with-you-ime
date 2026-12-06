@@ -63,6 +63,7 @@
 #include "engine/supplemental_model_interface.h"
 #include "prediction/dictionary_prediction_aggregator.h"
 #include "prediction/realtime_decoder.h"
+#include "prediction/app_tone.h"
 #include "prediction/result.h"
 #include "prediction/result_filter.h"
 #include "prediction/suggestion_filter.h"
@@ -226,6 +227,22 @@ void DictionaryPredictor::MaybeBoostTopicCandidates(
   const ContinuationDecoder continuation;
   const std::unordered_map<std::string, double> boost =
       continuation.TopicBoostWeights(request, ContinuationDecoder::NowSeconds());
+  // Live conversion: results that spell the whole typed reading are
+  // homophones of each other; those sharing a kanji with the recent topic
+  // (文量 after 文章) get a larger bonus.
+  const std::unordered_map<std::string, double> kanji = TopicMemory::KanjiEvidence(
+      TopicMemory::Global().Topics(ContinuationDecoder::NowSeconds(), 32,
+                                   AppTone::NormalizeExeName(
+                                       request.context().application_exe_name())));
+  if (!kanji.empty() && !request.context().is_private_input()) {
+    for (Result& result : results) {
+      if (result.cost >= Result::kInvalidCost || result.key != request.key()) {
+        continue;
+      }
+      const int bonus = TopicMemory::KanjiBonus(result.value, kanji);
+      if (bonus > 0) result.cost -= bonus;
+    }
+  }
   if (boost.empty()) return;
   for (Result& result : results) {
     if (result.cost >= Result::kInvalidCost) continue;

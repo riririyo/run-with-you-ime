@@ -223,6 +223,8 @@ mozc_cc_library(
     ],
     hdrs = ["dictionary_predictor.h"],
     deps = [
+        ":app_tone",
+        ":topic_memory",
         ":continuation_decoder",
         ":small_lm",
         ":dictionary_prediction_aggregator",

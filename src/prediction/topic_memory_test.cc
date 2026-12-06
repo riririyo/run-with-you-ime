@@ -139,4 +139,18 @@ TEST(TopicMemoryTest, ClearAndSizeLimit) {
 }
 
 }  // namespace
+TEST(TopicMemoryTest, KanjiEvidenceAndBonus) {
+  const auto evidence = TopicMemory::KanjiEvidence(
+      {{"文章", 1.0}, {"文字", 0.5}, {"的", 1.0}, {"会議", 0.2}});
+  EXPECT_EQ(TopicMemory::KanjiBonus("文量", evidence),
+            TopicMemory::kMaxKanjiBonus);
+  EXPECT_EQ(TopicMemory::KanjiBonus("分量", evidence), 0);
+  EXPECT_EQ(TopicMemory::KanjiBonus("的", evidence), 0);   // too common
+  EXPECT_EQ(TopicMemory::KanjiBonus("会", evidence), 0);   // too weak
+  const auto single = TopicMemory::KanjiEvidence({{"文章", 1.0}});
+  EXPECT_GT(TopicMemory::KanjiBonus("文量", single), 2316);  // beats 分量
+  const auto old = TopicMemory::KanjiEvidence({{"文章", 0.4}});
+  EXPECT_EQ(TopicMemory::KanjiBonus("文量", old), 0);
+}
+
 }  // namespace mozc::prediction

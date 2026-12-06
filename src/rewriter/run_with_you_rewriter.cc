@@ -413,6 +413,56 @@ bool ApplyKanaHelpers(const ConversionRequest& request, Segments* segments) {
 }
 }  // namespace
 
+namespace {
+// Homophones that share a kanji with what was typed in the last 30 minutes
+// (文量 after 文章) win over a candidate that is only a little cheaper.
+bool PreferTopicHomophones(const ConversionRequest& request,
+                           Segments* segments) {
+  if (request.request_type() != ConversionRequest::CONVERSION ||
+      request.incognito_mode() || request.context().is_private_input()) {
+    return false;
+  }
+  if (TopicMemory::Global().size() == 0) return false;
+  const std::string app =
+      AppTone::NormalizeExeName(request.context().application_exe_name());
+  const std::unordered_map<std::string, double> evidence =
+      TopicMemory::KanjiEvidence(
+          TopicMemory::Global().Topics(NowSeconds(), 32, app));
+  if (evidence.empty()) return false;
+  bool changed = false;
+  for (size_t s = 0; s < segments->conversion_segments_size(); ++s) {
+    Segment* segment = segments->mutable_conversion_segment(s);
+    const size_t n = std::min<size_t>(segment->candidates_size(), 6);
+    if (n < 2) continue;
+    const converter::Candidate& top = segment->candidate(0);
+    if (top.attributes & converter::Attribute::COMMAND_CANDIDATE) continue;
+    const int top_score = top.cost - TopicMemory::KanjiBonus(top.value, evidence);
+    int best = 0;
+    int best_score = top_score;
+    for (size_t i = 1; i < n; ++i) {
+      const converter::Candidate& c = segment->candidate(i);
+      if (c.key != top.key || c.value == top.value) continue;
+      if (c.attributes & (converter::Attribute::COMMAND_CANDIDATE |
+                          converter::Attribute::NO_MODIFICATION)) {
+        continue;
+      }
+      const int bonus = TopicMemory::KanjiBonus(c.value, evidence);
+      if (bonus == 0) continue;
+      const int score = c.cost - bonus;
+      if (score < best_score) {
+        best_score = score;
+        best = static_cast<int>(i);
+      }
+    }
+    if (best > 0) {
+      segment->move_candidate(best, 0);
+      changed = true;
+    }
+  }
+  return changed;
+}
+}  // namespace
+
 bool RunWithYouRewriter::Rewrite(const ConversionRequest& request,
                                  Segments* segments) const {
   if (segments == nullptr || segments->conversion_segments_size() == 0) {
@@ -433,6 +483,9 @@ bool RunWithYouRewriter::Rewrite(const ConversionRequest& request,
       request.request_type() == ConversionRequest::CONVERSION) {
     if (ApplyKanaHelpers(request, segments)) changed = true;
   }
+
+  // 0c. Homophones that share a kanji with the recent topic.
+  if (PreferTopicHomophones(request, segments)) changed = true;
 
   // 1. The usual choice of this application (conversion, including live
   //    conversion, only).

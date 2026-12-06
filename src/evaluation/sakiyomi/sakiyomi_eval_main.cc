@@ -52,6 +52,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <ctime>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
@@ -281,6 +282,12 @@ struct Stats {
   int chain_short = 0;
   std::vector<std::string> chain_examples;
   std::vector<std::string> word_lines;
+  std::vector<std::string> homo_lines;
+  int homo_cases = 0;
+  int homo_base_hit = 0;
+  int homo_topic_hit = 0;
+  int homo_control = 0;
+  int homo_control_ok = 0;
   // typo fix
   int typo_cases = 0;
   int typo_fixed = 0;
@@ -483,6 +490,10 @@ class Evaluator {
       }
       if (pass_ == "typo") {
         TypoPass(sentences);
+        return;
+      }
+      if (pass_ == "homo") {
+        HomophonePass();
         return;
       }
       if (pass_ == "chain") {
@@ -829,6 +840,65 @@ class Evaluator {
   // Automatic typo correction: slips of common phrases (how many are fixed,
   // none fixed wrongly) and the clean text of the eval set (nothing must be
   // "corrected").
+  // Space conversion of a homophone with and without a topic typed before
+  // (the preceding sentence is put in the topic memory as if committed).
+  // `control` cases must keep the usual first candidate when the topic is
+  // about something else.
+  void HomophonePass() {
+    struct H {
+      const char* preceding;
+      const char* romaji;
+      const char* target;
+      bool control;  // target is the usual answer; preceding is unrelated
+    };
+    const H cases[] = {
+        {"文章を書いて原稿の字数を数えた", "bunryou", "文量", false},
+        {"長文の文字数を確認して", "bunryou", "文量", false},
+        {"料理の材料を揃えた", "bunryou", "分量", true},
+        {"新幹線で駅に着いた", "kisha", "汽車", false},
+        {"天気予報を見た", "kishou", "気象", false},
+        {"選挙の候補者が演説した", "kouho", "候補", true},
+        {"株式市場が動いた", "kabuka", "株価", true},
+        {"手術のために入院した", "ishi", "医師", true},
+        {"会議の資料を作った", "kikai", "機会", true},
+        {"工場の機械が止まった", "kikai", "機械", false},
+        {"契約書の条項を確認した", "keiyaku", "契約", true},
+        {"サッカーの試合を見た", "shiai", "試合", true},
+    };
+    for (const H& h : cases) {
+      ++stats_.homo_cases;
+      if (h.control) ++stats_.homo_control;
+      const auto first_of = [&]() {
+        commands::Output out;
+        for (const char* c = h.romaji; *c != '\0'; ++c) out = SendChar(*c);
+        commands::Command conv;
+        FillContext(&conv);
+        session_->Convert(&conv);
+        std::string first;
+        for (const auto& c : conv.output().all_candidate_words().candidates()) {
+          first = c.value();
+          break;
+        }
+        SendSpecial(commands::KeyEvent::ESCAPE);
+        SendSpecial(commands::KeyEvent::ESCAPE);
+        return first;
+      };
+      prediction::TopicMemory::Global().Clear();
+      const std::string base = first_of();
+      prediction::TopicMemory::Global().Record(
+          h.preceding, static_cast<int64_t>(std::time(nullptr)), "");
+      const std::string topic = first_of();
+      prediction::TopicMemory::Global().Clear();
+      if (base == h.target) ++stats_.homo_base_hit;
+      if (topic == h.target) ++stats_.homo_topic_hit;
+      if (h.control && topic == h.target) ++stats_.homo_control_ok;
+      stats_.homo_lines.push_back(absl::StrCat(
+          h.preceding, " / ", h.romaji, " -> without=", base,
+          " with=", topic, " want=", h.target, h.control ? " (control)" : "",
+          topic == h.target ? " ok" : " MISS"));
+    }
+  }
+
   void TypoPass(const std::vector<Sentence>& sentences) {
     struct T {
       const char* romaji;
@@ -1132,7 +1202,13 @@ int main(int argc, char** argv) {
 
   std::string line = absl::StrCat("config=", config, " pass=", pass);
   if (!tag.empty()) absl::StrAppend(&line, " tag=", tag);
-  if (pass == "typo") {
+  if (pass == "homo") {
+    absl::StrAppend(&line, " cases=", s.homo_cases,
+                    " without_topic_hit=", s.homo_base_hit,
+                    " with_topic_hit=", s.homo_topic_hit,
+                    " controls=", s.homo_control,
+                    " controls_ok=", s.homo_control_ok);
+  } else if (pass == "typo") {
     absl::StrAppend(&line, " typos=", s.typo_cases, " fixed=", s.typo_fixed,
                     " wrong=", s.typo_wrong, " clean_sentences=",
                     s.clean_sentences, " false_corrections=", s.clean_false);
@@ -1185,6 +1261,7 @@ int main(int argc, char** argv) {
     for (const std::string& c : s.chain_examples) f << "chain " << c << "\n";
     for (const std::string& c : s.word_lines) f << "word " << c << "\n";
     for (const std::string& c : s.typo_examples) f << "typo " << c << "\n";
+    for (const std::string& c : s.homo_lines) f << "homo " << c << "\n";
   }
   return 0;
 }
