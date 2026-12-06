@@ -377,14 +377,39 @@ int Connector::GetTransitionCost(uint16_t rid, uint16_t lid) const {
   // don't care the memory order. atomic access is only required.
   // Upper 32bits stores the value-cost, lower 32 bits the index.
   const uint64_t cv = (*cache_)[bucket].load(std::memory_order_relaxed);
+  int value;
   if (static_cast<uint32_t>(cv) == index) {
-    return static_cast<int>(cv >> 32);
+    value = static_cast<int>(cv >> 32);
+  } else {
+    value = LookupCost(rid, lid);
+    (*cache_)[bucket].store(static_cast<uint64_t>(value) << 32 | index,
+                            std::memory_order_relaxed);
   }
-  const int value = LookupCost(rid, lid);
-  (*cache_)[bucket].store(static_cast<uint64_t>(value) << 32 | index,
-                          std::memory_order_relaxed);
-
+  if (noun_verb_discount_ > 0 && value < kInvalidCost &&
+      rid < noun_rid_.size() && lid < verb_lid_.size() && noun_rid_[rid] &&
+      verb_lid_[lid]) {
+    value = std::max(0, value - noun_verb_discount_);
+  }
   return value;
+}
+
+namespace {
+std::atomic<int> g_noun_verb_discount_override{-1};
+}  // namespace
+
+void Connector::SetNounVerbDiscount(int discount, std::vector<uint8_t> noun_rid,
+                                    std::vector<uint8_t> verb_lid) const {
+  noun_rid_ = std::move(noun_rid);
+  verb_lid_ = std::move(verb_lid);
+  noun_verb_discount_ = discount;
+}
+
+void Connector::SetNounVerbDiscountOverrideForEval(int discount) {
+  g_noun_verb_discount_override.store(discount);
+}
+
+int Connector::NounVerbDiscountOverride() {
+  return g_noun_verb_discount_override.load();
 }
 
 int Connector::LookupCost(uint16_t rid, uint16_t lid) const {

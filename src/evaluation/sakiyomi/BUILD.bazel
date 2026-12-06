@@ -22,6 +22,7 @@ mozc_cc_binary(
         "//base:system_util",
         "//base:util",
         "//composer:table",
+        "//converter:connector",
         "//config:config_handler",
         "//data_manager/oss:oss_data_manager",
         "//engine",

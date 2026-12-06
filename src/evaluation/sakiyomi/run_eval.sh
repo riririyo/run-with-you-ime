@@ -98,7 +98,32 @@ prof=$(mktemp -d)
 "$BIN" --eval_set="$SET" --profile="$prof" --config=all --pass=homo \
   --out="$RAW" $EXTRA >/dev/null
 rm -rf "$prof"
+# Dropped-particle sweep: the converter's noun -> verb transition discount
+# (see SAKIYOMI.md), conversion sets only, configuration all.
+SWEEP=$(mktemp)
+CONV_TRAIN=evaluation/sakiyomi/data/conv_colloquial_train.tsv
+for d in ${SAKIYOMI_NV_DELTAS:-0 200 400 600 800 1000}; do
+  for spec in "own:$CONV_OWN" "gibberish:$CONV_GIB" "colloquial_test:$CONV_COL" \
+              "colloquial_train:$CONV_TRAIN" "ajimee:${SAKIYOMI_AJIMEE_SET:-}"; do
+    name=${spec%%:*}; file=${spec#*:}
+    [ -n "$file" ] && [ -s "$file" ] || continue
+    prof=$(mktemp -d)
+    "$BIN" --pass=conv --config=all --conv_set="$file" --conv_name="$name" \
+      --nv_delta="$d" --profile="$prof" $EXTRA 2>/dev/null \
+      | grep "pass=conv " | sed "s/^SAKIYOMI_CONV /delta=$d /" >> "$SWEEP"
+    rm -rf "$prof"
+  done
+done
 python3 -I evaluation/sakiyomi/make_report.py "$RAW" > "$REPORT"
 [ -n "$SKIPPED" ] && echo "Skipped: $SKIPPED" >> "$REPORT"
+{
+  echo
+  echo "### Dropped-particle discount sweep (configuration all)"
+  echo
+  echo "| discount | set | n | exact % | CER % |"
+  echo "|---|---|---|---|---|"
+  sed -E 's/^delta=([0-9]+) config=[^ ]* pass=conv set=([^ ]*) n=([0-9]+) exact=([0-9.]+) live_exact=[0-9.]* cer=([0-9.]+).*/| \1 | \2 | \3 | \4 | \5 |/' "$SWEEP"
+} >> "$REPORT"
+rm -f "$SWEEP"
 cat "$REPORT"
 rm -f "$RAW"

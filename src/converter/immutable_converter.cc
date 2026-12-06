@@ -1926,6 +1926,11 @@ bool IsTwoHiraganaCharSpan(absl::string_view text) {
 
 }  // namespace
 
+namespace {
+// Cost lowered for noun -> verb / adjective transitions (0 = off).
+constexpr int kNounVerbDiscount = 0;
+}  // namespace
+
 ImmutableConverter::ImmutableConverter(const engine::Modules& modules)
     : dictionary_(modules.GetDictionary()),
       suffix_dictionary_(modules.GetSuffixDictionary()),
@@ -1940,7 +1945,22 @@ ImmutableConverter::ImmutableConverter(const engine::Modules& modules)
       number_id_(pos_matcher_.GetNumberId()),
       unknown_id_(pos_matcher_.GetUnknownId()),
       last_to_first_name_transition_cost_(
-          connector_.GetTransitionCost(last_name_id_, first_name_id_)) {}
+          connector_.GetTransitionCost(last_name_id_, first_name_id_)) {
+  // sakiyomi: noun directly followed by a verb / adjective (dropped particle).
+  int discount = kNounVerbDiscount;
+  if (Connector::NounVerbDiscountOverride() >= 0) {
+    discount = Connector::NounVerbDiscountOverride();
+  }
+  if (discount > 0) {
+    constexpr uint16_t kMaxPosId = 4096;
+    std::vector<uint8_t> noun(kMaxPosId, 0), verb(kMaxPosId, 0);
+    for (uint16_t id = 0; id < kMaxPosId; ++id) {
+      noun[id] = pos_matcher_.IsContentNoun(id) ? 1 : 0;
+      verb[id] = pos_matcher_.IsContentWordWithConjugation(id) ? 1 : 0;
+    }
+    connector_.SetNounVerbDiscount(discount, std::move(noun), std::move(verb));
+  }
+}
 
 void ImmutableConverter::InsertDummyCandidates(Segment* segment,
                                                size_t expand_size) const {

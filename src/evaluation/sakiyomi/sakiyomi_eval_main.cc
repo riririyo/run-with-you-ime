@@ -75,6 +75,7 @@
 #include "base/system_util.h"
 #include "base/util.h"
 #include "composer/table.h"
+#include "converter/connector.h"
 #include "config/config_handler.h"
 #include "data_manager/oss/oss_data_manager.h"
 #include "engine/engine.h"
@@ -105,6 +106,8 @@ ABSL_FLAG(std::string, measure, "all",
 ABSL_FLAG(std::string, warmup, "none",
           "Conversations typed first with personal learning on, not counted: "
           "none | even | odd | same (the measured ones, typed twice)");
+ABSL_FLAG(int32_t, nv_delta, -1,
+           "Evaluation: noun -> verb transition discount (-1 = default)");
 ABSL_FLAG(std::string, tag, "", "Label written into the result line");
 
 namespace mozc {
@@ -1124,6 +1127,10 @@ int main(int argc, char** argv) {
     // Ignore "already exists"; the run script makes a fresh directory.
     mozc::FileUtil::CreateDirectory(profile).IgnoreError();
     mozc::SystemUtil::SetUserProfileDirectory(profile);
+  }
+  if (absl::GetFlag(FLAGS_nv_delta) >= 0) {
+    mozc::Connector::SetNounVerbDiscountOverrideForEval(
+        absl::GetFlag(FLAGS_nv_delta));
   }
   const std::string config = absl::GetFlag(FLAGS_config);
   const std::string pass = absl::GetFlag(FLAGS_pass);

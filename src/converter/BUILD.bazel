@@ -260,6 +260,7 @@ mozc_cc_library(
     visibility = [
         "//data_manager:__pkg__",
         "//engine:__pkg__",
+        "//evaluation/sakiyomi:__pkg__",
         "//prediction:__pkg__",
     ],
     deps = [

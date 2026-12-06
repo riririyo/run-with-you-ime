@@ -87,7 +87,9 @@ def to_romaji(reading):
 def make_own():
   for src, dst in (("conv_cases.txt", "conv_set.tsv"),
                    ("conv_gibberish_cases.txt", "conv_gibberish.tsv"),
-                   ("conv_colloquial_cases.txt", "conv_colloquial.tsv")):
+                   ("conv_colloquial_cases.txt", "conv_colloquial.tsv"),
+                   ("conv_colloquial_train_cases.txt",
+                    "conv_colloquial_train.tsv")):
     make_one(src, dst)
 
 

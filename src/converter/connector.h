@@ -54,6 +54,18 @@ class Connector final {
   static absl::StatusOr<Connector> Create(absl::string_view connection_data);
 
   int GetTransitionCost(uint16_t rid, uint16_t lid) const;
+
+  // sakiyomi: chat-style Japanese often drops the particle between a noun and
+  // a verb / adjective ("明日雨降る", "荷物届く"). When `discount` > 0 the
+  // transition cost from a noun (rid with noun_rid[rid] != 0) to a verb or
+  // adjective (lid with verb_lid[lid] != 0) is lowered by `discount`.
+  // Set once when the converter is created.
+  void SetNounVerbDiscount(int discount, std::vector<uint8_t> noun_rid,
+                           std::vector<uint8_t> verb_lid) const;
+  // Evaluation only: when >= 0, the converter uses this discount instead of
+  // its default (set before the engine is created).
+  static void SetNounVerbDiscountOverrideForEval(int discount);
+  static int NounVerbDiscountOverride();
   int GetResolution() const { return resolution_; }
 
  private:
@@ -74,6 +86,9 @@ class Connector final {
   // Cache for transition cost.
   using cache_t = std::vector<std::atomic<uint64_t>>;
   mutable std::unique_ptr<cache_t> cache_;
+  mutable int noun_verb_discount_ = 0;
+  mutable std::vector<uint8_t> noun_rid_;
+  mutable std::vector<uint8_t> verb_lid_;
 };
 
 class Connector::Row final {
