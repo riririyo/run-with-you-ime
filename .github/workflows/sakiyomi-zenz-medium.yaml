@@ -5,7 +5,7 @@ name: sakiyomi Zenz medium prototype (Linux)
 # the same job with the same harness. Nothing is shipped from this workflow.
 on:
   push:
-    branches: ['sakiyomi-zenz-medium*']
+    branches: ['sakiyomi-medium*']
   workflow_dispatch:
 
 permissions:
