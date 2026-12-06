@@ -92,7 +92,8 @@ def make_own():
                     "conv_colloquial_train.tsv"),
                    ("conv_zenz_reported_cases.txt",
                     "conv_zenz_reported.tsv"),
-                   ("conv_ai_cases.txt", "conv_ai.tsv")):
+                   ("conv_ai_cases.txt", "conv_ai.tsv"),
+                   ("conv_names_cases.txt", "conv_names.tsv")):
     make_one(src, dst)
 
 

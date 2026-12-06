@@ -11,7 +11,7 @@ PORT=${SAKIYOMI_ZENZ_PORT:?set SAKIYOMI_ZENZ_PORT}
 D=evaluation/sakiyomi/data
 RAW=$(mktemp)
 FAILS=$(mktemp)
-SETS="own:$D/conv_set.tsv gibberish:$D/conv_gibberish.tsv colloquial_test:$D/conv_colloquial.tsv colloquial_train:$D/conv_colloquial_train.tsv reported:$D/conv_zenz_reported.tsv"
+SETS="own:$D/conv_set.tsv gibberish:$D/conv_gibberish.tsv colloquial_test:$D/conv_colloquial.tsv colloquial_train:$D/conv_colloquial_train.tsv reported:$D/conv_zenz_reported.tsv names:$D/conv_names.tsv ai:$D/conv_ai.tsv"
 if [ -n "${SAKIYOMI_AJIMEE_SET:-}" ] && [ -s "${SAKIYOMI_AJIMEE_SET}" ]; then
   SETS="$SETS ajimee:${SAKIYOMI_AJIMEE_SET}"
 fi
