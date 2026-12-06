@@ -1,0 +1,171 @@
+name: sakiyomi Zenz medium prototype (Linux)
+
+# Prototype of the "high performance" edition: Miwa-Keita/zenz-v2.5-medium
+# (310M, CC BY-SA 4.0) converted to GGUF here, compared with zenz-v3.2-small in
+# the same job with the same harness. Nothing is shipped from this workflow.
+on:
+  push:
+    branches: ['sakiyomi-zenz-medium*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  medium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Setup
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libibus-1.0-dev qt6-base-dev cmake
+          echo "ANDROID_NDK_HOME=" >> $GITHUB_ENV
+
+      - name: Cache bazel
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/bazel
+          key: bazel-linux-opt-eval-${{ hashFiles('src/MODULE.bazel', 'src/.bazelversion') }}
+
+      - name: Cache llama.cpp build
+        id: llamacache
+        uses: actions/cache@v5
+        with:
+          path: ~/llama
+          key: llama-v070-full-avx2-${{ hashFiles('src/mac/installer/zenz_runtime/patches/llama-vocab-gpt2-small-japanese-char.patch') }}
+
+      - name: Build llama-server and llama-quantize (patched)
+        if: steps.llamacache.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          git clone --branch v0.7.0 https://github.com/ggml-org/llama.cpp.git ~/llama/src
+          cd ~/llama/src
+          test "$(git rev-parse HEAD)" = 620d2225cc436ab0b001e3200e590e3b286ef9ab
+          git apply "$GITHUB_WORKSPACE/src/mac/installer/zenz_runtime/patches/llama-vocab-gpt2-small-japanese-char.patch"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_OPENMP=OFF -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON \
+            -DGGML_BLAS=OFF -DLLAMA_BUILD_COMMON=ON -DLLAMA_BUILD_SERVER=ON \
+            -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_UI=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_CURL=OFF
+          cmake --build build --target llama-server llama-quantize -j2
+          mkdir -p ~/llama/bin
+          cp build/bin/llama-server build/bin/llama-quantize ~/llama/bin/
+
+      - name: Fetch the small model
+        run: |
+          set -e
+          curl -fsSL -o "$RUNNER_TEMP/small.gguf" \
+            https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/c67e03e07d215c869f591b274c1631170d3e11fe/ggml-model-Q5_K_M.gguf
+          echo "29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673  $RUNNER_TEMP/small.gguf" | sha256sum -c -
+
+      - name: Convert zenz-v2.5-medium to GGUF
+        continue-on-error: true
+        run: |
+          set -x
+          python3 -m venv "$RUNNER_TEMP/venv"
+          . "$RUNNER_TEMP/venv/bin/activate"
+          pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet huggingface_hub sentencepiece protobuf numpy transformers safetensors gguf
+          pip install --quiet -r ~/llama/src/requirements/requirements-convert_hf_to_gguf.txt || true
+          python - <<'PY'
+          import os
+          from huggingface_hub import snapshot_download
+          snapshot_download("Miwa-Keita/zenz-v2.5-medium", local_dir=os.environ["RUNNER_TEMP"] + "/medium_hf")
+          PY
+          ls -la "$RUNNER_TEMP/medium_hf"; cat "$RUNNER_TEMP/medium_hf/config.json" | head -40
+          cd ~/llama/src
+          # unknown pre-tokenizer hash: treat as plain gpt-2 (as the small model's GGUF does)
+          python - <<'PY'
+          import re
+          p = "convert_hf_to_gguf.py"
+          s = open(p, encoding="utf-8").read()
+          s = s.replace('raise NotImplementedError("BPE pre-tokenizer was not recognized - update get_vocab_base_pre()")', 'res = "gpt-2"')
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+          python convert_hf_to_gguf.py "$RUNNER_TEMP/medium_hf" --outfile "$RUNNER_TEMP/medium-f16.gguf" --outtype f16
+          ~/llama/bin/llama-quantize "$RUNNER_TEMP/medium-f16.gguf" "$RUNNER_TEMP/medium.gguf" Q5_K_M
+          ls -la "$RUNNER_TEMP"/medium*.gguf
+
+      - name: Start the servers
+        run: |
+          ls "$RUNNER_TEMP/medium.gguf" || { echo "MEDIUM_MISSING=1" >> $GITHUB_ENV; }
+          nohup ~/llama/bin/llama-server -m "$RUNNER_TEMP/small.gguf" -c 256 -t 2 --parallel 1 --cache-ram 0 \
+            --host 127.0.0.1 --port 18100 --api-key ci-zenz-key > "$RUNNER_TEMP/small.log" 2>&1 &
+          if [ -f "$RUNNER_TEMP/medium.gguf" ]; then
+            nohup ~/llama/bin/llama-server -m "$RUNNER_TEMP/medium.gguf" -c 256 -t 2 --parallel 1 --cache-ram 0 \
+              --host 127.0.0.1 --port 18101 --api-key ci-zenz-key > "$RUNNER_TEMP/medium.log" 2>&1 &
+          fi
+          for i in $(seq 1 120); do
+            curl -fsS http://127.0.0.1:18100/health 2>/dev/null | grep -q ok && break
+            sleep 1
+          done
+          if [ -f "$RUNNER_TEMP/medium.gguf" ]; then
+            for i in $(seq 1 120); do
+              curl -fsS http://127.0.0.1:18101/health 2>/dev/null | grep -q ok && break
+              sleep 1
+            done
+            curl -sS -H 'Authorization: Bearer ci-zenz-key' http://127.0.0.1:18101/completion \
+              -d '{"prompt":"きょうはいいてんきですね","n_predict":24,"temperature":0}' | head -c 600 || true
+            tail -5 "$RUNNER_TEMP/medium.log" || true
+          fi
+
+      - name: Prepare dictionary
+        run: |
+          if pwsh -NoProfile -File tools/dictionary/prepare_daily_dictionary.ps1 > ../dict.log 2>&1; then
+            echo "SAKIYOMI_DICT=daily" >> $GITHUB_ENV
+          else
+            git checkout -- src/data
+            sed -i 's#//data/dictionary_koyasi:mozcdic_ut_daily_local#//data/dictionary_koyasi:mozcdic_ut_sample#' src/data/dictionary_oss/BUILD.bazel
+            echo "SAKIYOMI_DICT=sample" >> $GITHUB_ENV
+          fi
+
+      - name: Build the harness
+        working-directory: ./src
+        run: bazelisk build -c opt //evaluation/sakiyomi:sakiyomi_eval
+
+      - name: Fetch AJIMEE-Bench (measurement only)
+        continue-on-error: true
+        run: |
+          git clone --depth 1 https://github.com/azooKey/AJIMEE-Bench "$RUNNER_TEMP/ajimee"
+          python3 -I src/evaluation/sakiyomi/make_conv_set.py ajimee "$RUNNER_TEMP/ajimee" "$RUNNER_TEMP/ajimee_set.tsv"
+          echo "SAKIYOMI_AJIMEE_SET=$RUNNER_TEMP/ajimee_set.tsv" >> $GITHUB_ENV
+
+      - name: Evaluate small and medium
+        working-directory: ./src
+        env:
+          SAKIYOMI_ZENZ_KEY: ci-zenz-key
+        run: |
+          echo "## zenz-v3.2-small (reference)" > ../sakiyomi_zenz_medium_report.md
+          SAKIYOMI_ZENZ_PORT=18100 SAKIYOMI_ZENZ_CONFIGS="all zenz zenz_notopic" SAKIYOMI_ZENZ_SWEEP="500" \
+            evaluation/sakiyomi/run_zenz_eval.sh /tmp/small.md >/dev/null || true
+          cat /tmp/small.md >> ../sakiyomi_zenz_medium_report.md
+          if [ -z "${MEDIUM_MISSING:-}" ]; then
+            echo "## zenz-v2.5-medium (converted here, Q5_K_M)" >> ../sakiyomi_zenz_medium_report.md
+            SAKIYOMI_ZENZ_PORT=18101 SAKIYOMI_ZENZ_CONFIGS="zenz zenz_notopic" SAKIYOMI_ZENZ_SWEEP="500 1000" \
+              evaluation/sakiyomi/run_zenz_eval.sh /tmp/medium.md >/dev/null || true
+            cat /tmp/medium.md >> ../sakiyomi_zenz_medium_report.md
+          else
+            echo "Conversion of zenz-v2.5-medium failed (see the log)." >> ../sakiyomi_zenz_medium_report.md
+          fi
+          echo "Dictionary: ${SAKIYOMI_DICT}" >> ../sakiyomi_zenz_medium_report.md
+          cat ../sakiyomi_zenz_medium_report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sakiyomi-zenz-medium-report
+          path: |
+            sakiyomi_zenz_medium_report.md
+            ${{ runner.temp }}/medium.log

@@ -17,7 +17,7 @@ if [ -n "${SAKIYOMI_AJIMEE_SET:-}" ] && [ -s "${SAKIYOMI_AJIMEE_SET}" ]; then
 fi
 # Zenz off ("all"), Zenz on ("zenz"), Zenz on without the topic hint, plain
 # Mozkey settings + Zenz ("off_zenz"; the converter tuning stays, see report).
-for c in all zenz zenz_notopic off_zenz; do
+for c in ${SAKIYOMI_ZENZ_CONFIGS:-all zenz zenz_notopic off_zenz}; do
   for spec in $SETS; do
     name=${spec%%:*}; file=${spec#*:}
     prof=$(mktemp -d)
