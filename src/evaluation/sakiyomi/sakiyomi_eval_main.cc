@@ -108,6 +108,8 @@ ABSL_FLAG(std::string, warmup, "none",
           "none | even | odd | same (the measured ones, typed twice)");
 ABSL_FLAG(int32_t, nv_delta, -1,
            "Evaluation: noun -> verb transition discount (-1 = default)");
+ABSL_FLAG(int32_t, nn_penalty, -1,
+           "Evaluation: person name -> noun transition penalty (-1 = default)");
 ABSL_FLAG(std::string, tag, "", "Label written into the result line");
 
 namespace mozc {
@@ -1127,6 +1129,10 @@ int main(int argc, char** argv) {
     // Ignore "already exists"; the run script makes a fresh directory.
     mozc::FileUtil::CreateDirectory(profile).IgnoreError();
     mozc::SystemUtil::SetUserProfileDirectory(profile);
+  }
+  if (absl::GetFlag(FLAGS_nn_penalty) >= 0) {
+    mozc::Connector::SetNameNounPenaltyOverrideForEval(
+        absl::GetFlag(FLAGS_nn_penalty));
   }
   if (absl::GetFlag(FLAGS_nv_delta) >= 0) {
     mozc::Connector::SetNounVerbDiscountOverrideForEval(

@@ -51,6 +51,8 @@ Unknown    名詞,サ変接続
 
 FirstName  名詞,固有名詞,人名,名
 LastName   名詞,固有名詞,人名,姓
+# sakiyomi: any person name (first, last, general).
+PersonName ^名詞,固有名詞,人名,
 
 Number      名詞,数,アラビア数字
 KanjiNumber 名詞,数,漢数字

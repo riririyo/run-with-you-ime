@@ -102,17 +102,19 @@ rm -rf "$prof"
 # (see SAKIYOMI.md), conversion sets only, configuration all.
 SWEEP=$(mktemp)
 CONV_TRAIN=evaluation/sakiyomi/data/conv_colloquial_train.tsv
-for d in ${SAKIYOMI_NV_DELTAS:-0 800}; do
+for d in ${SAKIYOMI_NV_DELTAS:-800}; do
+ for np in ${SAKIYOMI_NN_PENALTIES:-0 800 1600 2400 3200}; do
   for spec in "own:$CONV_OWN" "gibberish:$CONV_GIB" "colloquial_test:$CONV_COL" \
               "colloquial_train:$CONV_TRAIN" "ajimee:${SAKIYOMI_AJIMEE_SET:-}"; do
     name=${spec%%:*}; file=${spec#*:}
     [ -n "$file" ] && [ -s "$file" ] || continue
     prof=$(mktemp -d)
     "$BIN" --pass=conv --config=all --conv_set="$file" --conv_name="$name" \
-      --nv_delta="$d" --profile="$prof" $EXTRA 2>/dev/null \
-      | grep "pass=conv " | sed "s/^SAKIYOMI_CONV /delta=$d /" >> "$SWEEP"
+      --nv_delta="$d" --nn_penalty="$np" --profile="$prof" $EXTRA 2>/dev/null \
+      | grep "pass=conv " | sed "s/^SAKIYOMI_CONV /delta=$d-$np /" >> "$SWEEP"
     rm -rf "$prof"
   done
+ done
 done
 python3 -I evaluation/sakiyomi/make_report.py "$RAW" > "$REPORT"
 [ -n "$SKIPPED" ] && echo "Skipped: $SKIPPED" >> "$REPORT"
@@ -122,7 +124,7 @@ python3 -I evaluation/sakiyomi/make_report.py "$RAW" > "$REPORT"
   echo
   echo "| discount | set | n | exact % | CER % |"
   echo "|---|---|---|---|---|"
-  sed -E 's/^delta=([0-9]+) config=[^ ]* pass=conv set=([^ ]*) n=([0-9]+) exact=([0-9.]+) live_exact=[0-9.]* cer=([0-9.]+).*/| \1 | \2 | \3 | \4 | \5 |/' "$SWEEP"
+  sed -E 's/^delta=([0-9-]+) config=[^ ]* pass=conv set=([^ ]*) n=([0-9]+) exact=([0-9.]+) live_exact=[0-9.]* cer=([0-9.]+).*/| \1 | \2 | \3 | \4 | \5 |/' "$SWEEP"
 } >> "$REPORT"
 rm -f "$SWEEP"
 cat "$REPORT"

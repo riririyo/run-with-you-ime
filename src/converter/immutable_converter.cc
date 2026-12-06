@@ -1929,6 +1929,8 @@ bool IsTwoHiraganaCharSpan(absl::string_view text) {
 namespace {
 // Cost lowered for noun -> verb / adjective transitions (0 = off).
 constexpr int kNounVerbDiscount = 800;
+// Cost raised for person name -> ordinary noun transitions (0 = off).
+constexpr int kNameNounPenalty = 0;
 }  // namespace
 
 ImmutableConverter::ImmutableConverter(const engine::Modules& modules)
@@ -1959,6 +1961,19 @@ ImmutableConverter::ImmutableConverter(const engine::Modules& modules)
       verb[id] = pos_matcher_.IsContentWordWithConjugation(id) ? 1 : 0;
     }
     connector_.SetNounVerbDiscount(discount, std::move(noun), std::move(verb));
+  }
+  int penalty = kNameNounPenalty;
+  if (Connector::NameNounPenaltyOverride() >= 0) {
+    penalty = Connector::NameNounPenaltyOverride();
+  }
+  if (penalty > 0) {
+    constexpr uint16_t kMaxPosId = 4096;
+    std::vector<uint8_t> name(kMaxPosId, 0), noun(kMaxPosId, 0);
+    for (uint16_t id = 0; id < kMaxPosId; ++id) {
+      name[id] = pos_matcher_.IsPersonName(id) ? 1 : 0;
+      noun[id] = pos_matcher_.IsGeneralNoun(id) ? 1 : 0;
+    }
+    connector_.SetNameNounPenalty(penalty, std::move(name), std::move(noun));
   }
 }
 

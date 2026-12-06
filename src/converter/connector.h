@@ -62,6 +62,13 @@ class Connector final {
   // Set once when the converter is created.
   void SetNounVerbDiscount(int discount, std::vector<uint8_t> noun_rid,
                            std::vector<uint8_t> verb_lid) const;
+  // sakiyomi: a person name directly followed by an ordinary noun without
+  // particle or suffix ("前田鶏卵") is rarely right; its transition cost is
+  // raised by `penalty`. Set once when the converter is created.
+  void SetNameNounPenalty(int penalty, std::vector<uint8_t> name_rid,
+                          std::vector<uint8_t> noun_lid) const;
+  static void SetNameNounPenaltyOverrideForEval(int penalty);
+  static int NameNounPenaltyOverride();
   // Evaluation only: when >= 0, the converter uses this discount instead of
   // its default (set before the engine is created).
   static void SetNounVerbDiscountOverrideForEval(int discount);
@@ -86,6 +93,9 @@ class Connector final {
   // Cache for transition cost.
   using cache_t = std::vector<std::atomic<uint64_t>>;
   mutable std::unique_ptr<cache_t> cache_;
+  mutable int name_noun_penalty_ = 0;
+  mutable std::vector<uint8_t> name_rid_;
+  mutable std::vector<uint8_t> gnoun_lid_;
   mutable int noun_verb_discount_ = 0;
   mutable std::vector<uint8_t> noun_rid_;
   mutable std::vector<uint8_t> verb_lid_;

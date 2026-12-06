@@ -390,10 +390,16 @@ int Connector::GetTransitionCost(uint16_t rid, uint16_t lid) const {
       verb_lid_[lid]) {
     value = std::max(0, value - noun_verb_discount_);
   }
+  if (name_noun_penalty_ > 0 && value < kInvalidCost &&
+      rid < name_rid_.size() && lid < gnoun_lid_.size() && name_rid_[rid] &&
+      gnoun_lid_[lid]) {
+    value += name_noun_penalty_;
+  }
   return value;
 }
 
 namespace {
+std::atomic<int> g_name_noun_penalty_override{-1};
 std::atomic<int> g_noun_verb_discount_override{-1};
 }  // namespace
 
@@ -402,6 +408,21 @@ void Connector::SetNounVerbDiscount(int discount, std::vector<uint8_t> noun_rid,
   noun_rid_ = std::move(noun_rid);
   verb_lid_ = std::move(verb_lid);
   noun_verb_discount_ = discount;
+}
+
+void Connector::SetNameNounPenalty(int penalty, std::vector<uint8_t> name_rid,
+                                   std::vector<uint8_t> noun_lid) const {
+  name_rid_ = std::move(name_rid);
+  gnoun_lid_ = std::move(noun_lid);
+  name_noun_penalty_ = penalty;
+}
+
+void Connector::SetNameNounPenaltyOverrideForEval(int penalty) {
+  g_name_noun_penalty_override.store(penalty);
+}
+
+int Connector::NameNounPenaltyOverride() {
+  return g_name_noun_penalty_override.load();
 }
 
 void Connector::SetNounVerbDiscountOverrideForEval(int discount) {
