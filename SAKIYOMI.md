@@ -1246,3 +1246,8 @@ derived tables were replaced in the quality round; nothing CC BY-SA is shipped i
 these tables any more. (The association order had been refined with
 rinna/japanese-gpt2-xsmall, MIT; that step is gone too.)
 Evaluation: AJIMEE-Bench is CC BY-SA 3.0 and used in CI for measurement only.
+
+## Product icon (design B)
+- Source: `tools/icons/sakiyomi_icon.svg` (also copied to `src/data/images/`). Regenerate all Windows icons with `python3 tools/icons/make_sakiyomi_icons.py`.
+- Replaced: `product_icon.ico` (installer / Add-Remove Programs, exe icons), `product_icon_langbar*.ico` (language list, simple/high-contrast variants), `product_icon_32bpp-128.png` (About dialog), `tools_*` icons (settings, dictionary, word register), and the input-mode icons (white letter on the blue square; gray for direct input, light gray for disabled).
+- Sizes 16/20/24/32/40/48/64/256; 16 and 20 px are drawn on the pixel grid. Resource file names are unchanged, so no .rc / BUILD edits.
