@@ -444,23 +444,64 @@ accept key: Enter (default) / Tab / → in the same tab. Field
 Rules (decided by the user) and where they are:
 - Only while there is uncommitted text; never after a commit, so a chat
   application gets its Enter as before when nothing is being typed.
-- Accept key: the gray reading is typed for you (one kana at a time through
-  `Session::InsertCharacter`, as kana input would), so it becomes ordinary
-  uncommitted text and live conversion / Zenz treat it as typed text. A second
-  Enter commits as usual.
+- Short: only the next word is gray, never the whole rest of the phrase
+  (`NextInlineWord`). Word boundaries come from lining the suggestion's reading
+  up with its shown value (`InlineWordStarts`): a kanji / katakana / latin run
+  right after hiragana starts a new word, so "今日はいい天気です" after
+  "きょうは" shows only "いい". The gray text ends at the first boundary that
+  leaves at least 2 kana, and is at most 6 kana (`kInlineMaxShownChars`); a
+  word longer than that is not cut, nothing is shown. When no boundary is known
+  (the value is all hiragana, or does not line up) the gray text is cut at 6
+  kana, never right before a small kana or "ー".
+- Only after a pause in typing: new gray text appears when no key came for
+  350 ms (`kInlinePauseMsec`), not on every key while typing fast. How: every
+  key event that types something counts up a key number and notes the time
+  (`Clock`, so tests can move it). When a new gray text could be shown but the
+  last key was less than 350 ms ago, the output carries a second, separate
+  delayed callback, `Output.inline_completion_callback`
+  (`SessionCommand::REFRESH_INLINE_COMPLETION`, delay = what is left of the
+  350 ms, at most one per key). The TIP posts it with its existing per-callback
+  timers, independently of `Output.callback`, so the live conversion and Zenz
+  callbacks keep exactly their own timing. When it comes back and no key came
+  in between (same key number), the server sends the output that is on screen
+  again (a stored copy; nothing is converted or predicted again) with the gray
+  text. A refresh from an older key changes nothing on screen. Any other timer
+  output (live conversion, Zenz) that comes 350 ms or more after the last key
+  may also show it. The key event itself never shows new gray text (except
+  right after Tab, below).
+- Typing along the gray text: a matching character makes it shorter at once,
+  in the same key event (no pause needed). A character that does not match
+  removes it in that same key event, and it does not come back for that
+  reading; a new gray text for what is typed now can only appear after the next
+  pause. With romaji, an unfinished letter hides the gray text for that one key;
+  the letter is checked against the next gray kana (its first letter: "t" for
+  "て", "t"/"c" for "ち", a doubled consonant for "っ", `RomajiCouldStart`). A
+  letter that cannot start it drops the gray text at once; otherwise it comes
+  back, shorter, as soon as the kana is complete.
+- Enter (accept key, default): all of the gray text is typed for you (one kana
+  at a time through `Session::InsertCharacter`, as kana input would), so it
+  becomes ordinary uncommitted text and live conversion / Zenz treat it as
+  typed text. A second Enter commits as usual. The accept key → works the same
+  way as before.
+- Tab: only the next word of the gray text is typed in (up to its first word
+  boundary; because the gray text is already one word, this is usually all of
+  it). The next word of the same suggestion is then shown in gray at once,
+  without waiting for a pause, so pressing Tab again walks the suggestion word
+  by word; Enter takes what is gray. Tab works like this whatever the accept
+  key setting is; with the setting "Tab", Tab is the one-word key and Enter
+  keeps its normal meaning (commit).
 - First Backspace: only the gray text goes (the typed text stays), and no
   gray text appears again until the next commit.
 - Only when confident (`session/inline_completion.cc`,
   `PickInlineCompletion`): at least 3 typed kana (2 when the completion is
   from the user's own history), no unfinished romaji, a completion among the
-  first 3 suggestions, 2 to 10 kana of gray text, and when two suggestions
-  disagree on the next two kana nothing is shown (unless the first is from the
-  user's history).
+  first 3 suggestions, the whole rest of the completion 2 to 10 kana, and when
+  two suggestions disagree on the next two kana nothing is shown (unless the
+  first is from the user's history).
 - No extra work per keystroke: the gray text is taken from the suggestion
   that was computed anyway (the passive suggestion of live conversion is
   built on a cloned context; `NoteInlineCompletionSource` reads its reading).
-  While the user keeps typing along the gray text it shrinks without any new
-  lookup (`RemainingInlineSuffix`).
+  The pause refresh only re-sends a stored output; no thread, no busy loop.
 
 Live conversion (decision recorded here): the gray text is a separate
 trailing preedit segment (`Preedit.Segment.is_inline_completion`) added
@@ -479,6 +520,9 @@ Windows client (`src/win32/tip`):
 - New display attribute `TipDisplayAttributeInlineCompletion` (system gray
   text, no underline; registered like the others, enumerated as the 5th).
 - The cursor stays before the gray text (`Preedit.cursor` is unchanged).
+- `Output.inline_completion_callback` (the pause refresh) is posted as one
+  more delayed session command, in the key path (`OnOutputReceivedImpl`) and
+  in the timer path (`AsyncSessionCommandEditSessionImpl`).
 - When the application ends the composition itself (click elsewhere, focus
   change), TSF keeps the composition text in the document; the TIP removes
   the gray tail in `OnCompositionTerminated` (only if the range really ends
@@ -492,10 +536,18 @@ gray text in the normal color - Backspace still removes it); applications
 that read the composition string while it is shown (autocomplete boxes,
 IME-unaware controls) see the gray text as part of the composition; the
 `OnCompositionTerminated` cleanup is only compiled. Tests:
-`session/inline_completion_test.cc` (logic) and
-`InlineCompletionSessionTest` in `session/run_with_you_session_test.cc`
-(gray text after "きょうは", Enter takes it in without committing, Backspace
-removes only it, off by setting / without the client capability).
+`session/inline_completion_test.cc` (logic: word boundaries, the shorter
+cut, romaji letters, keys) and `InlineCompletionSessionTest` in
+`session/run_with_you_session_test.cc` (with a fake clock: no gray text while
+typing, shown after the pause / by a late timer output, a stale refresh shows
+nothing, typing along shortens it, a mismatch clears it in the same key, Tab
+takes one word and keeps the rest gray, Enter takes all without committing,
+Backspace removes only it, off by setting / without the client capability).
+The Windows part of the pause (`PostInlineCompletionCallback` in
+`win32/tip/tip_edit_session.cc`) is compiled only on Windows and not tested
+here. The evaluation tool (`evaluation/sakiyomi`) sends the refresh after
+every key, i.e. it measures the gray text the user would see when pausing at
+that point.
 
 ### "覚えました" notice on screen
 `Output.notice` carries the text prepared during the command

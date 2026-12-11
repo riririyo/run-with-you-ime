@@ -485,6 +485,12 @@ message SessionCommand {
     // sakiyomi: right-click "この候補を出さない". id = candidate id, text = its
     // value (checked against the shown candidate).
     SUPPRESS_CANDIDATE = 36;
+
+    // sakiyomi: shows the gray text (inline completion) once the user has
+    // paused typing. Sent back by the client from
+    // Output.inline_completion_callback after its delay. Changes nothing but
+    // the gray text; inline_completion_generation rejects stale ones.
+    REFRESH_INLINE_COMPLETION = 37;
   }
   required CommandType type = 1;
 
@@ -531,6 +537,8 @@ message SessionCommand {
   optional uint32 command_sequence_generation = 14;
   // Exact reading captured by the renderer to reject stale candidate IDs.
   optional string pin_reading = 15;
+  // Used by REFRESH_INLINE_COMPLETION: the key count when it was scheduled.
+  optional uint32 inline_completion_generation = 16;
 }
 
 message Context {
@@ -1650,6 +1658,11 @@ message Output {
   // sakiyomi: a short notice to show for a moment without taking the focus,
   // for example "覚えました：かのじょ → 彼女（slack.exe）".
   optional string notice = 2002;
+  // sakiyomi: a second delayed callback, only for the gray text: the client
+  // sends its session_command (REFRESH_INLINE_COMPLETION) back after
+  // delay_millisec, independently of `callback` (live conversion / Zenz keep
+  // their own timing). Clients without inline completion never get it.
+  optional Callback inline_completion_callback = 2003;
 
   reserved 19;  // Deprecated storage_entry
   reserved 20;  // Deprecated cloud_sync_status

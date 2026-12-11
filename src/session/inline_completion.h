@@ -55,16 +55,22 @@ struct InlineCompletionCandidate {
 // (two when the completion comes from the user's own history).
 inline constexpr size_t kInlineMinTypedChars = 3;
 inline constexpr size_t kInlineMinTypedCharsForHistory = 2;
-// The gray text is short: at least 2 and at most 10 characters.
+// A completion is used only when the reading after the typed text is 2 to 10
+// characters (longer ones are less reliable). Of that only the next word is
+// shown as gray text: at least 2 and at most 6 characters.
 inline constexpr size_t kInlineMinSuffixChars = 2;
 inline constexpr size_t kInlineMaxSuffixChars = 10;
+inline constexpr size_t kInlineMaxShownChars = 6;
 // Only the first few suggestions are looked at.
 inline constexpr size_t kInlineLookedAtCandidates = 3;
+// New gray text appears only after the user stopped typing this long.
+inline constexpr int kInlinePauseMsec = 350;
 
 // The reading that would follow `typed_key` (the gray text), or "" when the
 // suggestions are not confident enough. Only the first 3 suggestions are
 // looked at, the typed reading must be kana only (no unfinished romaji) and
-// the gray text 2 to 10 kana.
+// the rest of the completion 2 to 10 kana (only its next word is shown, see
+// NextInlineWord).
 // 1. A completion from the user's own history wins (from 2 typed kana).
 // 2. Otherwise a dictionary completion, from 3 typed kana, only when it is
 //    the first suggestion (or the second right after the typed reading
@@ -72,6 +78,42 @@ inline constexpr size_t kInlineLookedAtCandidates = 3;
 std::string PickInlineCompletion(
     absl::string_view typed_key,
     const std::vector<InlineCompletionCandidate>& candidates);
+
+// The same choice as PickInlineCompletion, as an index into `candidates`
+// (-1 when nothing is confident enough).
+int PickInlineCompletionIndex(
+    absl::string_view typed_key,
+    const std::vector<InlineCompletionCandidate>& candidates);
+
+// Where words start in the reading of a completion (`key`), as character
+// offsets, found by lining the reading up with the shown value: a kanji,
+// katakana or latin run right after hiragana starts a new word
+// ("きょうはいいてんき" / "今日はいい天気" -> {6}). Empty when the value has no
+// such run or does not line up with the reading (no boundary is known then).
+std::vector<size_t> InlineWordStarts(absl::string_view key,
+                                     absl::string_view value);
+
+// The next word of the completion `full_key` after its first `typed_chars`
+// characters, i.e. the gray text to show: up to the first word start that
+// leaves at least `min_chars` characters. When that word is longer than
+// kInlineMaxShownChars nothing is shown (a word is never cut). Without a known
+// word start: at most kInlineMaxShownChars characters, never stopping right
+// before a small kana or "ー".
+std::string NextInlineWord(absl::string_view full_key,
+                           const std::vector<size_t>& word_starts,
+                           size_t typed_chars,
+                           size_t min_chars = kInlineMinSuffixChars);
+
+// Splits a typed reading into its kana part and an unfinished romaji tail
+// ("きょうはt" -> "きょうは" + "t"). False when the rest after the kana is not 1
+// to 3 ASCII letters.
+bool SplitPendingRomaji(absl::string_view key, std::string* kana,
+                        std::string* tail);
+
+// Whether an unfinished romaji tail can still become the first kana of
+// `kana_ahead` (checked on its first letter: "t" for "て", "c" or "t" for
+// "ち", a consonant of the following kana for "っ").
+bool RomajiCouldStart(absl::string_view tail, absl::string_view kana_ahead);
 
 // The candidates of a suggestion output (all_candidate_words, which carry
 // the reading).
@@ -93,8 +135,17 @@ bool IsKanaOnly(absl::string_view text);
 bool IsInlineAcceptKey(const commands::KeyEvent& key,
                        config::Config::InlineCompletionAcceptKey accept);
 
+// A plain Tab (no modifiers): takes only the next word of the gray text,
+// whatever the accept key is.
+bool IsInlineWordKey(const commands::KeyEvent& key);
+
 // A plain Backspace (no modifiers).
 bool IsPlainBackspace(const commands::KeyEvent& key);
+
+// Prepares a copy of an output that is already on screen to be sent again
+// (the delayed gray text refresh): drops what must happen only once (result,
+// callbacks, deletion, tool launch, ...).
+void PrepareInlineReplay(commands::Output* output);
 
 // Removes trailing gray segments (Preedit.Segment.is_inline_completion) from
 // the output; returns true when there was one.

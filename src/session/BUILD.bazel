@@ -557,6 +557,7 @@ mozc_cc_test(
     srcs = ["inline_completion_test.cc"],
     deps = [
         ":inline_completion",
+        "//base:util",
         "//protocol:candidate_window_cc_proto",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
@@ -569,8 +570,11 @@ mozc_cc_test(
     size = "small",
     srcs = ["run_with_you_session_test.cc"],
     deps = [
+        ":inline_completion",
         ":session",
         ":session_handler",
+        "//base:clock",
+        "//base:clock_mock",
         "//composer:key_parser",
         "//composer:table",
         "//config:config_handler",
@@ -586,6 +590,8 @@ mozc_cc_test(
         "//testing:gunit_main",
         "//testing:mozctest",
         "@com_google_absl//absl/log:check",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/time",
     ],
 )
 

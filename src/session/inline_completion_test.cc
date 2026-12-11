@@ -34,6 +34,7 @@
 
 #include "protocol/candidate_window.pb.h"
 #include "protocol/commands.pb.h"
+#include "base/util.h"
 #include "protocol/config.pb.h"
 #include "testing/gunit.h"
 
@@ -108,6 +109,84 @@ TEST(InlineCompletionTest, DictionaryCompletionMustBeNearTheTop) {
             "いいてんき");
 }
 
+TEST(InlineCompletionTest, PickIndex) {
+  EXPECT_EQ(PickInlineCompletionIndex(
+                "よろしくおね", {C("よろしくおね"), C("よろしくおねがいします")}),
+            1);
+  EXPECT_EQ(PickInlineCompletionIndex("かいぎ",
+                                      {C("かいぎしつ"), C("かいぎろく")}),
+            -1);
+}
+
+TEST(InlineCompletionTest, WordStartsFromTheValue) {
+  EXPECT_EQ(InlineWordStarts("きょうはいいてんきです", "今日はいい天気です"),
+            std::vector<size_t>({6}));
+  EXPECT_EQ(InlineWordStarts("よろしくおねがいします", "よろしくお願いします"),
+            std::vector<size_t>({5}));
+  // "ー" stays with its katakana word.
+  EXPECT_EQ(InlineWordStarts("こーひーをのむ", "コーヒーを飲む"),
+            std::vector<size_t>({5}));
+  EXPECT_EQ(InlineWordStarts("かいぎしつをよやく", "会議室を予約"),
+            std::vector<size_t>({6}));
+  // No boundary known: all hiragana, or the value does not line up.
+  EXPECT_TRUE(InlineWordStarts("ありがとう", "ありがとう").empty());
+  EXPECT_TRUE(InlineWordStarts("きょうは", "今日が").empty());
+  EXPECT_TRUE(InlineWordStarts("きょうは", "今日はね").empty());
+}
+
+TEST(InlineCompletionTest, ShorterGrayTextEndsAtAWordBoundary) {
+  const std::string key = "きょうはいいてんきです";
+  const std::vector<size_t> starts = InlineWordStarts(key, "今日はいい天気です");
+  // Only the next word, not the whole rest ("いいてんきです").
+  EXPECT_EQ(NextInlineWord(key, starts, 4), "いい");
+  EXPECT_EQ(NextInlineWord(key, starts, 6), "てんきです");
+  // A boundary that would leave one character is skipped (at least 2).
+  EXPECT_EQ(NextInlineWord(key, starts, 5), "いてんきです");
+  // ... but one character is fine where asked for (Tab).
+  EXPECT_EQ(NextInlineWord(key, starts, 5, 1), "い");
+  EXPECT_EQ(NextInlineWord(key, starts, 11), "");
+  // A word longer than the cap is not cut: nothing is shown.
+  const std::string long_key = "よろしくおねがいします";
+  const std::vector<size_t> long_starts =
+      InlineWordStarts(long_key, "よろしくお願いします");
+  EXPECT_EQ(NextInlineWord(long_key, long_starts, 4), "");
+  EXPECT_EQ(NextInlineWord(long_key, long_starts, 6), "がいします");
+  // No boundary known: at most 6 characters, not before a small kana.
+  EXPECT_EQ(NextInlineWord("ありがとうございます", {}, 2), "がとうござい");
+  EXPECT_EQ(NextInlineWord("かきくけこしゃしん", {}, 0), "かきくけこ");
+  EXPECT_EQ(NextInlineWord("きょうはいいてんき", {}, 4), "いいてんき");
+  EXPECT_EQ(Util::CharsLen(NextInlineWord("あいうえおかきくけこ", {}, 0)),
+            kInlineMaxShownChars);
+}
+
+TEST(InlineCompletionTest, PendingRomaji) {
+  std::string kana, tail;
+  EXPECT_TRUE(SplitPendingRomaji("きょうはt", &kana, &tail));
+  EXPECT_EQ(kana, "きょうは");
+  EXPECT_EQ(tail, "t");
+  EXPECT_TRUE(SplitPendingRomaji("きょうは", &kana, &tail));
+  EXPECT_EQ(kana, "きょうは");
+  EXPECT_EQ(tail, "");
+  EXPECT_FALSE(SplitPendingRomaji("きょう1", &kana, &tail));
+  EXPECT_FALSE(SplitPendingRomaji("きょうabcd", &kana, &tail));
+
+  EXPECT_TRUE(RomajiCouldStart("t", "てんき"));
+  EXPECT_TRUE(RomajiCouldStart("ch", "ちず"));
+  EXPECT_TRUE(RomajiCouldStart("t", "ちず"));
+  EXPECT_TRUE(RomajiCouldStart("f", "ふね"));
+  EXPECT_TRUE(RomajiCouldStart("j", "じかん"));
+  EXPECT_TRUE(RomajiCouldStart("n", "ん"));
+  EXPECT_TRUE(RomajiCouldStart("t", "って"));  // "tte"
+  EXPECT_TRUE(RomajiCouldStart("x", "って"));
+  EXPECT_TRUE(RomajiCouldStart("k", "コーヒー"));
+  EXPECT_TRUE(RomajiCouldStart("b", "ばす"));
+  EXPECT_TRUE(RomajiCouldStart("p", "ぽん"));
+  EXPECT_FALSE(RomajiCouldStart("k", "いい"));
+  EXPECT_FALSE(RomajiCouldStart("s", "てんき"));
+  EXPECT_FALSE(RomajiCouldStart("h", "ばす"));
+  EXPECT_FALSE(RomajiCouldStart("t", ""));
+}
+
 TEST(InlineCompletionTest, RemainingSuffixFollowsTyping) {
   EXPECT_EQ(RemainingInlineSuffix("よろしくおね", "がいします", "よろしくおね"),
             "がいします");
@@ -161,6 +240,31 @@ TEST(InlineCompletionTest, Keys) {
   EXPECT_TRUE(IsInlineAcceptKey(right, config::Config::INLINE_ACCEPT_RIGHT));
   EXPECT_TRUE(IsPlainBackspace(bs));
   EXPECT_FALSE(IsPlainBackspace(ctrl_bs));
+
+  // Tab takes one word whatever the accept key is.
+  commands::KeyEvent shift_tab = tab;
+  shift_tab.add_modifier_keys(commands::KeyEvent::SHIFT);
+  EXPECT_TRUE(IsInlineWordKey(tab));
+  EXPECT_FALSE(IsInlineWordKey(shift_tab));
+  EXPECT_FALSE(IsInlineWordKey(enter));
+}
+
+TEST(InlineCompletionTest, ReplayDropsOneShotParts) {
+  commands::Output output;
+  output.mutable_preedit()->add_segment()->set_value("きょうは");
+  output.mutable_result()->set_value("x");
+  output.mutable_callback()->set_delay_millisec(228);
+  output.mutable_inline_completion_callback()->set_delay_millisec(350);
+  output.mutable_deletion_range()->set_offset(-1);
+  output.set_notice("n");
+  PrepareInlineReplay(&output);
+  EXPECT_TRUE(output.has_preedit());
+  EXPECT_FALSE(output.has_result());
+  EXPECT_FALSE(output.has_callback());
+  EXPECT_FALSE(output.has_inline_completion_callback());
+  EXPECT_FALSE(output.has_deletion_range());
+  EXPECT_FALSE(output.has_notice());
+  EXPECT_TRUE(output.consumed());
 }
 
 TEST(InlineCompletionTest, AppendAndStrip) {
