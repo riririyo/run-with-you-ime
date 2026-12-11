@@ -203,6 +203,16 @@
     <CustomAction Id="InstallMozcFirewallRules" DllEntry="InstallMozcFirewallRules" Execute="deferred" Impersonate="no" Return="ignore" BinaryRef="mozc_installer_helper.dll" />
     <CustomAction Id="InstallMozcFirewallRulesRollback" DllEntry="RemoveMozcFirewallRules" Execute="rollback" Impersonate="no" Return="ignore" BinaryRef="mozc_installer_helper.dll" />
     <CustomAction Id="RemoveMozcFirewallRules" DllEntry="RemoveMozcFirewallRules" Execute="deferred" Impersonate="no" Return="ignore" BinaryRef="mozc_installer_helper.dll" />
+    <!--
+      Updating without a restart. CleanupOldTipFiles (commit, after a successful
+      install) removes the versioned TIP DLL copies other than the registered
+      ones; a copy still loaded by an application is removed at the next
+      reboot. RemoveVersionedTipFiles (real uninstall only) removes all of them
+      the same way. Windows Installer is not told about these files, so neither
+      action causes a restart prompt.
+    -->
+    <CustomAction Id="CleanupOldTipFiles" DllEntry="CleanupOldTipFiles" Execute="commit" Impersonate="no" Return="ignore" BinaryRef="mozc_installer_helper.dll" />
+    <CustomAction Id="RemoveVersionedTipFiles" DllEntry="RemoveVersionedTipFiles" Execute="deferred" Impersonate="no" Return="ignore" BinaryRef="mozc_installer_helper.dll" />
     <CustomAction Id="NewerVersionError" Error="4000" />
 
     <InstallExecuteSequence>
@@ -214,7 +224,9 @@
       <Custom Action="RestoreUserIMEEnvironment" After="DeleteServices" Condition="(REMOVE=&quot;ALL&quot;) AND (NOT UPGRADINGPRODUCTCODE)" />
       <!-- This action invoked only when removal of the old product failed. -->
       <Custom Action="UnregisterTIPRollback64" After="RestoreUserIMEEnvironment" Condition="(REMOVE=&quot;ALL&quot;) AND UPGRADINGPRODUCTCODE AND (VersionNT64)" />
-      <Custom Action="UnregisterTIP64" After="UnregisterTIPRollback64" Condition="(REMOVE=&quot;ALL&quot;) AND (NOT UPGRADINGPRODUCTCODE) AND (VersionNT64)" />
+      <!-- Runs while the TIP is still registered, so the install folder is read from the registry. -->
+      <Custom Action="RemoveVersionedTipFiles" After="UnregisterTIPRollback64" Condition="(REMOVE=&quot;ALL&quot;) AND (NOT UPGRADINGPRODUCTCODE)" />
+      <Custom Action="UnregisterTIP64" After="RemoveVersionedTipFiles" Condition="(REMOVE=&quot;ALL&quot;) AND (NOT UPGRADINGPRODUCTCODE) AND (VersionNT64)" />
       <Custom Action="RemoveMozcFirewallRules" After="UnregisterTIP64" Condition="(REMOVE=&quot;ALL&quot;)" />
       <!--
         The InstallValidate action notifies the user
@@ -251,6 +263,7 @@
       <Custom Action="InitialInstallationCommit" Before="FixupConfigFilePermission" Condition="(NOT (REMOVE=&quot;ALL&quot;)) AND (NOT UPGRADING)" />
       <Custom Action="FixupConfigFilePermission" Before="EnableTipProfile" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
       <Custom Action="EnableTipProfile" Before="InstallFinalize" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
+      <Custom Action="CleanupOldTipFiles" After="EnableTipProfile" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
       <!-- show reboot dialog to execute pending file opartions -->
       <?if ($(var.VSConfigurationName) = "Release") ?>
         <ScheduleReboot After="InstallFinalize" Condition="(REMOVE=&quot;ALL&quot;)" />
@@ -288,12 +301,30 @@
           -->
           <ServiceControl Id="StopMozcCacheService" Name="MozcCacheService" Stop="both" Remove="uninstall" Wait="yes" />
         </Component>
-        <Component Id="MozcTIP32" Permanent="no" Bitness="always32">
-          <File Id="mozc_tip32.dll" Name="mozc_tip32.dll" DiskId="1" Checksum="yes" Source="$(var.MozcTIP32Path)" Vital="yes" />
-        </Component>
-        <Component Id="MozcTIP64" Permanent="no" Bitness="always64">
-          <File Id="mozc_tip64.dll" Name="mozc_tip64.dll" DiskId="1" Checksum="yes" Source="$(var.MozcTIP64Path)" Vital="yes" />
-        </Component>
+        <?if $(var.MozcTIP64ArmPath) == "" and $(var.MozcTIP64XPath) == "" ?>
+          <!--
+            Updating without a restart: the TIP DLLs are staged in "tip", which
+            nothing ever loads, so the MSI can always replace them. RegisterTIP
+            copies each one to a new versioned name in MozcDir
+            (mozc_tip64_<hex>.dll, mozc_tip32_<hex>.dll) and registers that
+            copy. See "Updating without a restart" in SAKIYOMI.md.
+          -->
+          <Directory Id="MozcTipStagingDir" Name="tip">
+            <Component Id="MozcTIP32" Permanent="no" Bitness="always32">
+              <File Id="mozc_tip32.dll" Name="mozc_tip32.dll" DiskId="1" Checksum="yes" Source="$(var.MozcTIP32Path)" Vital="yes" />
+            </Component>
+            <Component Id="MozcTIP64" Permanent="no" Bitness="always64">
+              <File Id="mozc_tip64.dll" Name="mozc_tip64.dll" DiskId="1" Checksum="yes" Source="$(var.MozcTIP64Path)" Vital="yes" />
+            </Component>
+          </Directory>
+        <?else?>
+          <Component Id="MozcTIP32" Permanent="no" Bitness="always32">
+            <File Id="mozc_tip32.dll" Name="mozc_tip32.dll" DiskId="1" Checksum="yes" Source="$(var.MozcTIP32Path)" Vital="yes" />
+          </Component>
+          <Component Id="MozcTIP64" Permanent="no" Bitness="always64">
+            <File Id="mozc_tip64.dll" Name="mozc_tip64.dll" DiskId="1" Checksum="yes" Source="$(var.MozcTIP64Path)" Vital="yes" />
+          </Component>
+        <?endif?>
         <?if $(var.MozcTIP64ArmPath) != "" and $(var.MozcTIP64XPath) != "" ?>
           <Component Id="MozcTIP64Arm" Permanent="no" Bitness="always64">
             <File Id="mozc_tip64arm.dll" Name="mozc_tip64arm.dll" DiskId="1" Checksum="yes" Source="$(var.MozcTIP64ArmPath)" Vital="yes" />

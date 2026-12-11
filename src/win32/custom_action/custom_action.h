@@ -107,4 +107,15 @@ UINT __stdcall WriteApValue(MSIHANDLE msi_handle);
 // A rollback custom action for WriteApValue.
 UINT __stdcall WriteApValueRollback(MSIHANDLE msi_handle);
 
+// Removes the versioned TIP DLL copies (mozc_tip{32,64}_<hex>.dll) in the
+// install directory except the ones currently registered as the COM server.
+// A copy still in use is scheduled for deletion at the next reboot. Always
+// returns ERROR_SUCCESS.
+UINT __stdcall CleanupOldTipFiles(MSIHANDLE msi_handle);
+
+// Removes all versioned TIP DLL copies in the install directory (uninstall).
+// A copy still in use is scheduled for deletion at the next reboot. Always
+// returns ERROR_SUCCESS.
+UINT __stdcall RemoveVersionedTipFiles(MSIHANDLE msi_handle);
+
 #endif  // MOZC_WIN32_CUSTOM_ACTION_CUSTOM_ACTION_H_

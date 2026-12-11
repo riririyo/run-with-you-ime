@@ -55,6 +55,7 @@ mozc_win32_cc_prod_binary(
         ":custom_action_resource",  # buildcleaner: keep
         "//base:const",
         "//base:process",
+        "//base:sakiyomi_tip_files",
         "//base:system_util",
         "//base:url",
         "//base:version",

@@ -798,8 +798,48 @@ CI but not exercised there.
 **How to update by hand.** Open the latest page above, download `sakiyomi.msi`,
 run it. Or use the language bar menu "更新を確認". Settings and learned data
 live in the user profile folder and are kept (the product identifiers are the
-same, so the msi upgrades in place). A restart or sign-out may be needed before
-the new input method DLL is used by every application.
+same, so the msi upgrades in place). Normally no restart is needed; see
+"Updating without a restart" below for which applications use the new version
+and when.
+
+## Updating without a restart
+**Why a restart was asked for.** Every application with a text field loads the
+input method DLL (`mozc_tip64.dll`, and `mozc_tip32.dll` in 32-bit
+applications). The msi used to install these files directly in the install
+folder, so an update had to overwrite files that were in use, and Windows asked
+for a restart.
+
+**What changed.** The msi (`win32/installer/installer_oss_64bit.wxs`, x64 build)
+now puts the two DLLs in a staging folder, `<install folder>\tip\mozc_tip64.dll`
+and `<install folder>\tip\mozc_tip32.dll`. Nothing ever loads these, so the msi
+can always replace them. At install time the `RegisterTIP` custom action
+(`win32/custom_action/custom_action.cc`) copies each one to a new name in the
+install folder itself, `mozc_tip64_<16 hex digits>.dll` and
+`mozc_tip32_<16 hex digits>.dll` (the hex is a time stamp, made unique), gives
+the copy the permission that sandboxed (AppContainer) applications need, and
+registers that copy as the input method. The rest of the install folder is
+unchanged.
+- Applications that are already open keep the version they loaded until they
+  are closed and opened again. Newly opened applications get the new version.
+- After a successful install, the `CleanupOldTipFiles` action deletes the older
+  copies. A copy that an application still has loaded is marked to be deleted
+  at the next reboot instead; Windows Installer is not told about it, so there
+  is no restart prompt. The old files simply disappear at some later restart.
+- On a real uninstall (not an upgrade) the `RemoveVersionedTipFiles` action
+  removes all copies the same way.
+The file name rules (making a versioned name, recognising one, choosing which
+to delete) are in `base/sakiyomi_tip_files.{h,cc}` with
+`base/sakiyomi_tip_files_test.cc`, run in the Linux CI.
+
+**The first update still needs one restart.** A build made before this change
+installed `mozc_tip64.dll` directly in the install folder, and its msi owns that
+file. Removing it during the upgrade still asks for a restart once. Updates
+after that do not.
+
+**Not verified on a real PC yet** (needs Windows): the copy and registration in
+the custom action, AppContainer applications (for example Store apps) loading
+the copy, and the cleanup after the install. The universal (ARM64) installer
+keeps the old layout.
 
 ## Sixth round (chain fix, Zenz topic, scrolling)
 

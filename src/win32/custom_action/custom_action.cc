@@ -39,15 +39,18 @@
 
 #include <cstdarg>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "base/const.h"
 #include "base/process.h"
+#include "base/sakiyomi_tip_files.h"
 #include "base/system_util.h"
 #include "base/url.h"
 #include "base/version.h"
@@ -395,6 +398,167 @@ void AddFirewallRule(std::wstring_view rule_name, std::wstring_view program) {
   });
 }
 
+// sakiyomi: updating without a restart (see "Updating without a restart" in
+// SAKIYOMI.md). The MSI installs the TIP DLLs into "<server dir>\tip", which
+// nothing ever loads. RegisterTIP copies each of them to a new, unique name in
+// the server directory and registers the COM server with that copy, so the
+// MSI never has to replace a DLL that applications have loaded.
+
+// Returns "<server dir>\tip\<filename>", the staged copy installed by the MSI.
+std::wstring StagedTipPath(const absl::string_view filename) {
+  return mozc::win32::Utf8ToWide(absl::StrCat(
+      mozc::SystemUtil::GetServerDirectory(), "\\tip\\", filename));
+}
+
+// Copies the staged TIP DLL |filename| to a new versioned name in the server
+// directory (e.g. "mozc_tip64_<16 hex>.dll") and returns the full path of the
+// copy. Falls back to the unversioned path in the server directory when no
+// staged copy exists (older layout, universal build). Returns an empty string
+// if the copy fails.
+std::wstring InstallVersionedTip(const absl::string_view filename) {
+  const std::wstring staged_path = StagedTipPath(filename);
+  if (::GetFileAttributesW(staged_path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    return GetMozcComponentPath(filename);
+  }
+
+  FILETIME file_time = {};
+  ::GetSystemTimeAsFileTime(&file_time);
+  uint64_t stamp = (static_cast<uint64_t>(file_time.dwHighDateTime) << 32) |
+                   static_cast<uint64_t>(file_time.dwLowDateTime);
+
+  // Increment the stamp until the name is not taken yet. The bound only guards
+  // against an unexpected endless loop.
+  constexpr int kMaxAttempts = 10000;
+  std::wstring dest_path;
+  for (int i = 0; i < kMaxAttempts; ++i, ++stamp) {
+    std::wstring candidate = GetMozcComponentPath(
+        mozc::sakiyomi_tip::MakeVersionedTipName(filename, stamp));
+    if (::GetFileAttributesW(candidate.c_str()) == INVALID_FILE_ATTRIBUTES) {
+      dest_path = std::move(candidate);
+      break;
+    }
+  }
+  if (dest_path.empty()) {
+    LOG_ERROR_FOR_OMAHA();
+    return L"";
+  }
+
+  if (!::CopyFileW(staged_path.c_str(), dest_path.c_str(), TRUE)) {
+    LOG_ERROR_FOR_OMAHA();
+    return L"";
+  }
+
+  if (!mozc::WinSandbox::EnsureAllApplicationPackagesPermisssion(
+          dest_path,
+          mozc::WinSandbox::AppContainerVisibilityType::kProgramFiles)) {
+    // Not fatal here. EnsureAllApplicationPackagesPermisssions tries again
+    // with the registered path later in the installation.
+    LOG_ERROR_FOR_OMAHA();
+  }
+  return dest_path;
+}
+
+// Reads the registered TIP DLL path (the default value of
+// HKLM\SOFTWARE\Classes\CLSID\{text service guid}\InprocServer32) in the given
+// registry view (KEY_WOW64_64KEY or KEY_WOW64_32KEY). Returns an empty string
+// on any failure.
+std::wstring ReadRegisteredTipPath(const REGSAM view) {
+  wchar_t clsid[64] = {};
+  if (!::StringFromGUID2(mozc::win32::TsfProfile::GetTextServiceGuid(), clsid,
+                         std::size(clsid))) {
+    return L"";
+  }
+  const std::wstring key_name = mozc::win32::StrCatW(
+      L"SOFTWARE\\Classes\\CLSID\\", clsid, L"\\InprocServer32");
+
+  HKEY key = nullptr;
+  if (::RegOpenKeyExW(HKEY_LOCAL_MACHINE, key_name.c_str(), 0,
+                      KEY_READ | view, &key) != ERROR_SUCCESS) {
+    return L"";
+  }
+
+  DWORD size = 0;
+  LSTATUS result = ::RegGetValueW(key, nullptr, nullptr, RRF_RT_REG_SZ, nullptr,
+                                  nullptr, &size);
+  if (result != ERROR_SUCCESS || size < sizeof(wchar_t)) {
+    ::RegCloseKey(key);
+    return L"";
+  }
+  std::wstring value(size / sizeof(wchar_t), L'\0');
+  result = ::RegGetValueW(key, nullptr, nullptr, RRF_RT_REG_SZ, nullptr,
+                          value.data(), &size);
+  ::RegCloseKey(key);
+  if (result != ERROR_SUCCESS) {
+    return L"";
+  }
+  value.resize(size / sizeof(wchar_t));
+  while (!value.empty() && value.back() == L'\0') {
+    value.pop_back();
+  }
+  return value;
+}
+
+// Returns the file name part of |path| in UTF-8.
+std::string TipFileBaseName(std::wstring_view path) {
+  const size_t pos = path.find_last_of(L"\\/");
+  if (pos != std::wstring_view::npos) {
+    path.remove_prefix(pos + 1);
+  }
+  return mozc::win32::WideToUtf8(path);
+}
+
+// Removes the versioned TIP DLL copies in the server directory. When
+// |keep_registered| is true, the copies currently registered as the COM server
+// (64-bit and 32-bit views) are kept. A copy that cannot be deleted because it
+// is in use is scheduled for deletion at the next reboot. Windows Installer is
+// never told about these files, so this does not cause a restart prompt.
+void RemoveTipFiles(const bool keep_registered) {
+  std::vector<std::string> keep_names;
+  if (keep_registered) {
+    const std::wstring tip64_path = ReadRegisteredTipPath(KEY_WOW64_64KEY);
+    const std::wstring tip32_path = ReadRegisteredTipPath(KEY_WOW64_32KEY);
+    if (tip64_path.empty() || tip32_path.empty()) {
+      // Without knowing which copies are registered, a registered DLL could be
+      // removed at the next reboot. Leave everything as it is.
+      return;
+    }
+    keep_names.push_back(TipFileBaseName(tip64_path));
+    keep_names.push_back(TipFileBaseName(tip32_path));
+  }
+
+  const std::wstring server_dir =
+      mozc::win32::Utf8ToWide(mozc::SystemUtil::GetServerDirectory());
+  if (server_dir.empty()) {
+    return;
+  }
+
+  const std::wstring pattern =
+      mozc::win32::StrCatW(server_dir, L"\\mozc_tip*.dll");
+  WIN32_FIND_DATAW find_data = {};
+  HANDLE find_handle = ::FindFirstFileW(pattern.c_str(), &find_data);
+  if (find_handle == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  std::vector<std::string> file_names;
+  do {
+    if ((find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+      continue;
+    }
+    file_names.push_back(mozc::win32::WideToUtf8(find_data.cFileName));
+  } while (::FindNextFileW(find_handle, &find_data));
+  ::FindClose(find_handle);
+
+  for (const std::string& name :
+       mozc::sakiyomi_tip::TipFilesToRemove(file_names, keep_names)) {
+    const std::wstring path = mozc::win32::StrCatW(
+        server_dir, L"\\", mozc::win32::Utf8ToWide(name));
+    if (!::DeleteFileW(path.c_str())) {
+      // Still loaded by an application: remove it at the next reboot.
+      ::MoveFileExW(path.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    }
+  }
+}
+
 }  // namespace
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD ul_reason_for_call,
@@ -427,13 +591,23 @@ UINT __stdcall EnsureAllApplicationPackagesPermisssions(MSIHANDLE msi_handle) {
           mozc::WinSandbox::AppContainerVisibilityType::kProgramFiles)) {
     return ERROR_INSTALL_FAILURE;
   }
+  // The TIP DLLs are registered under versioned names (see RegisterTIP), so
+  // use the registered paths when they are available.
+  std::wstring tip32_path = ReadRegisteredTipPath(KEY_WOW64_32KEY);
+  if (tip32_path.empty()) {
+    tip32_path = GetMozcComponentPath(mozc::kMozcTIP32);
+  }
   if (!mozc::WinSandbox::EnsureAllApplicationPackagesPermisssion(
-          GetMozcComponentPath(mozc::kMozcTIP32),
+          tip32_path,
           mozc::WinSandbox::AppContainerVisibilityType::kProgramFiles)) {
     return ERROR_INSTALL_FAILURE;
   }
+  std::wstring tip64_path = ReadRegisteredTipPath(KEY_WOW64_64KEY);
+  if (tip64_path.empty()) {
+    tip64_path = GetMozcComponentPath(mozc::kMozcTIP64);
+  }
   if (!mozc::WinSandbox::EnsureAllApplicationPackagesPermisssion(
-          GetMozcComponentPath(mozc::kMozcTIP64),
+          tip64_path,
           mozc::WinSandbox::AppContainerVisibilityType::kProgramFiles)) {
     return ERROR_INSTALL_FAILURE;
   }
@@ -704,8 +878,16 @@ UINT __stdcall RegisterTIP(MSIHANDLE msi_handle) {
                            &native_machine);
   const bool is_arm64_machine =
       SUCCEEDED(result) && native_machine == IMAGE_FILE_MACHINE_ARM64;
-  const std::wstring tip64_path = GetMozcComponentPath(
-      is_arm64_machine ? mozc::kMozcTIP64X : mozc::kMozcTIP64);
+  // On x64, copy the staged DLL to a new versioned name so that a DLL already
+  // loaded by applications is never overwritten (see InstallVersionedTip).
+  const std::wstring tip64_path =
+      is_arm64_machine ? GetMozcComponentPath(mozc::kMozcTIP64X)
+                       : InstallVersionedTip(mozc::kMozcTIP64);
+  if (tip64_path.empty()) {
+    LOG_ERROR_FOR_OMAHA();
+    UnregisterTIP(msi_handle);
+    return ERROR_INSTALL_FAILURE;
+  }
 
   result = mozc::win32::TsfRegistrar::RegisterCOMServer(
       tip64_path.c_str(), tip64_path.length(),
@@ -717,7 +899,12 @@ UINT __stdcall RegisterTIP(MSIHANDLE msi_handle) {
   }
 
   // Register 32-bit TIP COM server.
-  const std::wstring tip32_path = GetMozcComponentPath(mozc::kMozcTIP32);
+  const std::wstring tip32_path = InstallVersionedTip(mozc::kMozcTIP32);
+  if (tip32_path.empty()) {
+    LOG_ERROR_FOR_OMAHA();
+    UnregisterTIP(msi_handle);
+    return ERROR_INSTALL_FAILURE;
+  }
   result = mozc::win32::TsfRegistrar::RegisterCOMServer(
       tip32_path.c_str(), tip32_path.length(),
       mozc::win32::COMServerBitness::k32bit);
@@ -772,4 +959,18 @@ UINT __stdcall UnregisterTIP(MSIHANDLE msi_handle) {
 UINT __stdcall UnregisterTIPRollback(MSIHANDLE msi_handle) {
   DEBUG_BREAK_FOR_DEBUGGER();
   return RegisterTIP(msi_handle);
+}
+
+// [Return='ignore']
+UINT __stdcall CleanupOldTipFiles(MSIHANDLE msi_handle) {
+  DEBUG_BREAK_FOR_DEBUGGER();
+  RemoveTipFiles(/*keep_registered=*/true);
+  return ERROR_SUCCESS;
+}
+
+// [Return='ignore']
+UINT __stdcall RemoveVersionedTipFiles(MSIHANDLE msi_handle) {
+  DEBUG_BREAK_FOR_DEBUGGER();
+  RemoveTipFiles(/*keep_registered=*/false);
+  return ERROR_SUCCESS;
 }

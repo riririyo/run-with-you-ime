@@ -1218,3 +1218,22 @@ mozc_cc_test(
         "//testing:gunit_main",
     ],
 )
+
+# sakiyomi: names of the versioned TIP DLL copies (updating without a
+# restart; no Windows API).
+mozc_cc_library(
+    name = "sakiyomi_tip_files",
+    srcs = ["sakiyomi_tip_files.cc"],
+    hdrs = ["sakiyomi_tip_files.h"],
+    visibility = ["//:__subpackages__"],
+)
+
+mozc_cc_test(
+    name = "sakiyomi_tip_files_test",
+    size = "small",
+    srcs = ["sakiyomi_tip_files_test.cc"],
+    deps = [
+        ":sakiyomi_tip_files",
+        "//testing:gunit_main",
+    ],
+)

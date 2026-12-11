@@ -19,3 +19,5 @@ EXPORTS
     FixupConfigFilePermission
     WriteApValue
     WriteApValueRollback
+    CleanupOldTipFiles
+    RemoveVersionedTipFiles
