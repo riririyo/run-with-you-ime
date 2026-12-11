@@ -640,6 +640,21 @@ bool Client::ClearUnusedUserPrediction() {
   return CallCommand(commands::Input::CLEAR_UNUSED_USER_PREDICTION);
 }
 
+bool Client::AddUserHistory(absl::string_view key, absl::string_view value) {
+  if (value.empty()) {
+    return false;
+  }
+  commands::Input input;
+  InitInput(&input);
+  input.set_type(commands::Input::ADD_USER_HISTORY);
+  commands::UserHistoryData* data = input.mutable_user_history_data();
+  data->set_key(std::string(key));
+  data->set_value(std::string(value));
+  commands::Output output;
+  return Call(input, &output) &&
+         output.error_code() == commands::Output::SESSION_SUCCESS;
+}
+
 bool Client::Shutdown() {
   CallCommand(commands::Input::SHUTDOWN);
   if (!server_launcher_->WaitServer(server_process_id_)) {

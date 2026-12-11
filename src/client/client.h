@@ -140,6 +140,8 @@ class Client : public ClientInterface {
   bool ClearUserHistory() override;
   bool ClearUserPrediction() override;
   bool ClearUnusedUserPrediction() override;
+  bool AddUserHistory(absl::string_view key,
+                      absl::string_view value) override;
   bool Shutdown() override;
   bool SyncData() override;
   bool Reload() override;

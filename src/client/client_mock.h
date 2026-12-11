@@ -75,6 +75,8 @@ class ClientMock : public client::ClientInterface {
   MOCK_METHOD(bool, ClearUserHistory, (), (override));
   MOCK_METHOD(bool, ClearUserPrediction, (), (override));
   MOCK_METHOD(bool, ClearUnusedUserPrediction, (), (override));
+  MOCK_METHOD(bool, AddUserHistory,
+              (absl::string_view key, absl::string_view value), (override));
   MOCK_METHOD(bool, Shutdown, (), (override));
   MOCK_METHOD(bool, SyncData, (), (override));
   MOCK_METHOD(bool, Reload, (), (override));

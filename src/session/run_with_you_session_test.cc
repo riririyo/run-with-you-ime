@@ -318,6 +318,40 @@ TEST_F(RunWithYouSessionTest, SuppressCandidateByCommandRemovesIt) {
   ContinuationUser::SetSuppressData("");
 }
 
+// Text pasted in the settings dialog ("過去の文章を貼って覚えさせる…") is sent
+// to the user history with ADD_USER_HISTORY and an empty reading (the server
+// finds the reading by reverse conversion). Typing the start of the reading
+// then suggests the phrase.
+TEST_F(RunWithYouSessionTest, PastedPhraseIsSuggestedWhileTyping) {
+  auto has_phrase = [](const commands::Output& output) {
+    const std::string prefix = "打ち合わせの資料";
+    if (output.has_candidate_window()) {
+      for (const auto& c : output.candidate_window().candidate()) {
+        if (c.value().compare(0, prefix.size(), prefix) == 0) return true;
+      }
+    }
+    for (const auto& w : output.all_candidate_words().candidates()) {
+      if (w.value().compare(0, prefix.size(), prefix) == 0) return true;
+    }
+    return false;
+  };
+  commands::Command command;
+  Type("uchiawaseno", &command);
+  EXPECT_FALSE(has_phrase(command.output())) << Dump(command.output());
+  command.Clear();
+  session_->EditCancel(&command);
+
+  commands::Command add;
+  add.mutable_input()->set_type(commands::Input::ADD_USER_HISTORY);
+  add.mutable_input()->mutable_user_history_data()->set_value(
+      "打ち合わせの資料を共有します");
+  ASSERT_TRUE(handler_->EvalCommand(&add));
+  ASSERT_EQ(add.output().error_code(), commands::Output::SESSION_SUCCESS);
+
+  Type("uchiawaseno", &command);
+  EXPECT_TRUE(has_phrase(command.output())) << Dump(command.output());
+}
+
 // With the feature off nothing is offered after a commit.
 TEST_F(RunWithYouSessionTest, NothingWhenSwitchedOff) {
   commands::Request request;
