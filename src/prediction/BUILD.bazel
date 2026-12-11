@@ -1142,6 +1142,32 @@ mozc_cc_test(
     ],
 )
 
+# sakiyomi: learn from text pasted in the settings dialog (phrases for the
+# user history, rows for continuation_personal.tsv). Used by the GUI.
+mozc_cc_library(
+    name = "personal_text_import",
+    srcs = ["personal_text_import.cc"],
+    hdrs = ["personal_text_import.h"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":topic_memory",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/strings:string_view",
+        "@com_google_absl//absl/types:span",
+    ],
+)
+
+mozc_cc_test(
+    name = "personal_text_import_test",
+    size = "small",
+    srcs = ["personal_text_import_test.cc"],
+    deps = [
+        ":personal_text_import",
+        ":topic_memory",
+        "//testing:gunit_main",
+    ],
+)
+
 mozc_cc_library(
     name = "small_lm",
     srcs = ["small_lm.cc"],

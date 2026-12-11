@@ -172,8 +172,10 @@ make everyone write the same way. What changed:
 - What is saved to disk: `continuation_learned.tsv` (counters for words the IME
   itself offered, after known words of its tables, plus the number of commits),
   `continuation_suppress.tsv` (words you removed), and the files you make
-  yourself (`app_tone_user.tsv`, `continuation_personal.tsv`). All are plain
-  text in the Mozc user profile folder. Delete a file to reset it.
+  yourself (`app_tone_user.tsv`, `continuation_personal.tsv`; the latter is
+  also written by "過去の文章を貼って覚えさせる…", see "Paste your own text"
+  below). All are plain text in the Mozc user profile folder. Delete a file to
+  reset it.
   The same text is in the settings dialog.
 - Viewing "the current topic list" is not built (the topic memory is in the
   server process and there is no query message for it). Design note: add a
@@ -217,6 +219,64 @@ adds its rows to the built-in tables. The script refuses to write inside a git
 working tree and `.gitignore` blocks the usual file names. Do not commit
 personal data. `--user-dictionary` also writes a Mozc dictionary import file
 (needs `fugashi` and `unidic-lite` for the readings).
+
+## Paste your own text (learn from day one)
+Settings dialog, "sakiyomi" tab, button "過去の文章を貼って覚えさせる…". It
+opens a window with a large text box: paste text you wrote yourself (chat
+messages, mails, notes) and press "覚えさせる". sakiyomi then knows your
+phrases and your word pairs from the first day instead of after weeks of
+typing. Do not paste text that other people wrote.
+
+What happens when you press the button:
+
+1. **Phrases into Mozc's own user history.** The text is split into lines,
+   then into phrases at 。．！？!?、，, and spaces. A phrase is kept when it
+   has 2 to 40 characters, contains kana or kanji and starts with kana, kanji
+   or a latin letter; pieces that look like an URL, an e-mail address or code
+   are dropped. Each kanji / katakana word of 2 or more characters (the topic
+   memory's word rule) is added once as well. Every entry is sent to the IME
+   server with the existing `ADD_USER_HISTORY` command without a reading; the
+   server finds the reading by reverse conversion and stores the entry as if
+   it had been typed and committed. That is what makes the normal suggestions
+   and the gray inline completion offer your phrases while you type. After the
+   last entry the history file is written to disk (`SyncData`).
+2. **Word pairs into your personal table.** The same pairs as
+   `tools/run_with_you/levelup.py` builds (each line counts as one text, a
+   pair needs 2 texts) are merged into `continuation_personal.tsv`: existing
+   rows stay, the higher score wins, at most 8 words per key and 20,000 rows
+   in all. The file is written to `.tmp` first and then renamed, and the IME
+   reloads it within a minute.
+
+The window then says how many phrases and word pairs it learned and empties
+the text box.
+
+What is stored where: the phrases go into Mozc's user history file (the same
+file as everything you type), the word pairs into `continuation_personal.tsv`
+in the Mozc user profile folder. **The pasted text itself is not stored**
+anywhere, and nothing leaves the PC.
+
+How to undo: the user history is cleared with "サジェスト" tab -> "全入力履歴を削除"
+(Mozc's "Clear all history"; note that it clears everything typed, not only the
+pasted phrases; "学習履歴のクリア" clears conversion learning, not these
+suggestions). The word pairs: delete `continuation_personal.tsv` (this also
+removes rows made by `levelup.py`).
+
+Limits:
+- At most 3,000 history entries per press (the rest of a long paste is not
+  sent; the window says so). The user history keeps about 10,000 entries in
+  all, so a very large paste can push out older typing history.
+- Nothing is learned when history learning is off, when suggestions from
+  history are off, or in incognito mode (the window says so).
+- Readings come from reverse conversion, so an unusual name may be stored with
+  a wrong reading (and then never offered for the reading you type).
+- Cancel stops sending; the word pairs are then not written.
+
+Tests: `src/prediction/personal_text_import_test.cc` (splitting, URL / code
+dropping, rows, merging) and `PastedPhraseIsSuggestedWhileTyping` in
+`src/session/run_with_you_session_test.cc` (an `ADD_USER_HISTORY` without a
+reading, then typing "uchiawaseno" suggests the phrase). **Not verified on a
+real PC:** the window itself (layout, progress dialog, the message texts) and
+the speed of sending 3,000 entries over IPC.
 
 ## Fourth round (real-PC feedback on 67df257)
 

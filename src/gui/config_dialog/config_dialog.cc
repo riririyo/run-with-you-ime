@@ -130,6 +130,7 @@
 #include "gui/base/util.h"
 #include "gui/base/external_dictionary_settings_dialog.h"
 #include "gui/config_dialog/keymap_editor.h"
+#include "gui/config_dialog/paste_learn_dialog.h"
 #include "gui/config_dialog/roman_table_editor.h"
 #include "protocol/config.pb.h"
 #include "renderer/conversion_status_indicator.h"
@@ -694,13 +695,23 @@ ConfigDialog::ConfigDialog()
           "読んでいるのは、直前の文とここ30分の話題だけです。話題は"
           "メモリー上だけで、保存しません。ファイルに残るのは学習した内容"
           "（continuation_learned.tsv）と、出さないと決めた言葉"
-          "（continuation_suppress.tsv）だけで、どちらも消せば初期化されます。"
+          "（continuation_suppress.tsv）、貼って覚えさせた言葉のつながり"
+          "（continuation_personal.tsv）だけで、どれも消せば初期化されます。"
           "続きの候補は Ctrl+Delete（予測候補を履歴から削除）で個別に出さなく"
           "できます。アプリごとのオフは app_tone_user.tsv に "
           "「off<TAB>exe名」と書きます。"),
       rwy_controls);
   rwy_note->setWordWrap(true);
   rwy_layout->addWidget(rwy_note);
+  // Teach it from text the user wrote before (paste_learn_dialog.h).
+  auto* paste_row = new QHBoxLayout();
+  auto* paste_learn = new QPushButton(
+      QStringLiteral("過去の文章を貼って覚えさせる…"), rwy_controls);
+  paste_row->addWidget(paste_learn);
+  paste_row->addStretch(1);
+  rwy_layout->addLayout(paste_row);
+  QObject::connect(paste_learn, &QPushButton::clicked, this,
+                   [this]() { PasteLearnDialog::Run(this); });
   auto* reset_row = new QHBoxLayout();
   auto* reset_learned = new QPushButton(
       QStringLiteral("学習内容をリセット…"), rwy_controls);

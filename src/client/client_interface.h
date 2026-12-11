@@ -166,6 +166,15 @@ class ClientInterface {
   virtual bool ClearUserPrediction() = 0;
   virtual bool ClearUnusedUserPrediction() = 0;
 
+  // Adds one entry (`value` read as `key`) to the user history, as if it had
+  // been typed and committed. With an empty `key` the server finds the
+  // reading by reverse conversion. Returns false when the server refused it
+  // (history learning off, incognito, ...). Not every client supports it.
+  virtual bool AddUserHistory(absl::string_view /*key*/,
+                              absl::string_view /*value*/) {
+    return false;
+  }
+
   // Shutdonw server
   virtual bool Shutdown() = 0;
 

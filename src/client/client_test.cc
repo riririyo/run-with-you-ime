@@ -753,6 +753,29 @@ TEST_F(ClientTest, GetConfig) {
   EXPECT_EQ(config.incognito_mode(), true);
 }
 
+TEST_F(ClientTest, AddUserHistory) {
+  const int mock_id = 0;
+  EXPECT_TRUE(SetupConnection(mock_id));
+
+  commands::Output mock_output;
+  mock_output.set_id(mock_id);
+  SetMockOutput(mock_output);
+  EXPECT_TRUE(client_->AddUserHistory("", "会議の資料"));
+  commands::Input input;
+  GetGeneratedInput(&input);
+  EXPECT_EQ(input.type(), commands::Input::ADD_USER_HISTORY);
+  EXPECT_EQ(input.user_history_data().key(), "");
+  EXPECT_EQ(input.user_history_data().value(), "会議の資料");
+
+  // The server refused it (history learning off, incognito).
+  mock_output.set_error_code(commands::Output::SESSION_FAILURE);
+  SetMockOutput(mock_output);
+  EXPECT_FALSE(client_->AddUserHistory("", "会議の資料"));
+
+  // Nothing to add.
+  EXPECT_FALSE(client_->AddUserHistory("かいぎ", ""));
+}
+
 TEST_F(ClientTest, DictionaryCostLookupFailureClearsOldResults) {
   commands::DictionaryCostLookupResult result;
   result.add_entries()->set_value("stale");

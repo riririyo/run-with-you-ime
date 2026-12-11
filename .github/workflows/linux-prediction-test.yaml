@@ -45,6 +45,7 @@ jobs:
             //prediction:continuation_decoder_test \
             //prediction:continuation_bench_test \
             //prediction:personal_memory_test \
+            //prediction:personal_text_import_test \
             //rewriter:run_with_you_rewriter_test \
             //rewriter:sentence_rewrite_test \
             //rewriter:kana_helpers_test \
