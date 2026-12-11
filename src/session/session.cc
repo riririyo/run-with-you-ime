@@ -2193,8 +2193,15 @@ void Session::EnsureIMEIsOn() {
 }
 
 bool Session::SendCommand(commands::Command* command) {
+  if (command->input().has_command() &&
+      command->input().command().type() ==
+          commands::SessionCommand::REFRESH_INLINE_COMPLETION) {
+    // sakiyomi: only the gray text; nothing else in the session changes.
+    RefreshInlineCompletion(command);
+    return true;
+  }
   const bool result = SendCommandImpl(command);
-  DecorateInlineCompletion(command);
+  DecorateInlineCompletion(command, /*from_key=*/false);
   AttachLearnedNotice(command);
   return result;
 }
@@ -2554,12 +2561,21 @@ bool Session::TestSendKey(commands::Command* command) {
 }
 
 bool Session::SendKey(commands::Command* command) {
+  // sakiyomi: new gray text waits for a pause after the last key (a modifier
+  // alone, such as a Shift press, does not count as typing).
+  if (command->input().has_key()) {
+    const commands::KeyEvent& key = command->input().key();
+    if (key.has_key_code() || key.has_special_key() || key.has_key_string()) {
+      ++inline_key_generation_;
+      inline_last_key_time_ = Clock::GetAbslTime();
+    }
+  }
   if (MaybeHandleInlineCompletionKey(command)) {
-    DecorateInlineCompletion(command);
+    DecorateInlineCompletion(command, /*from_key=*/true);
     return true;
   }
   const bool result = SendKeyImpl(command);
-  DecorateInlineCompletion(command);
+  DecorateInlineCompletion(command, /*from_key=*/true);
   AttachLearnedNotice(command);
   return result;
 }
@@ -12354,12 +12370,19 @@ bool Session::InlineCompletionEnabled() const {
 void Session::NoteInlineCompletionSource(
     absl::string_view typed_key, const commands::Output& suggestion_output) {
   if (!InlineCompletionEnabled() || inline_ghost_.blocked) return;
-  const std::string suffix = session::PickInlineCompletion(
-      typed_key, session::InlineCandidatesFromOutput(suggestion_output));
-  if (!suffix.empty()) {
-    inline_ghost_.base_key = std::string(typed_key);
-    inline_ghost_.suffix = suffix;
+  const std::vector<session::InlineCompletionCandidate> candidates =
+      session::InlineCandidatesFromOutput(suggestion_output);
+  const int index = session::PickInlineCompletionIndex(typed_key, candidates);
+  if (index < 0) return;
+  const session::InlineCompletionCandidate& picked = candidates[index];
+  if (picked.key == inline_ghost_.full_key &&
+      absl::StartsWith(typed_key, inline_ghost_.base_key)) {
+    return;  // the same completion: keep its word boundaries
   }
+  inline_ghost_.base_key = std::string(typed_key);
+  inline_ghost_.full_key = picked.key;
+  inline_ghost_.word_starts =
+      session::InlineWordStarts(picked.key, picked.value);
 }
 
 bool Session::MaybeHandleInlineCompletionKey(commands::Command* command) {
@@ -12370,33 +12393,54 @@ bool Session::MaybeHandleInlineCompletionKey(commands::Command* command) {
       !(context_->state() &
         (ImeContext::COMPOSITION | ImeContext::CONVERSION))) {
     inline_ghost_.shown.clear();
+    inline_ghost_.visible_upto.clear();
     return false;
   }
   const commands::KeyEvent& key = command->input().key();
   if (session::IsPlainBackspace(key)) {
     // Only the gray text goes; the typed text stays.
     inline_ghost_.blocked = true;
-    commands::Output output = inline_ghost_.last_output;
-    session::StripInlineCompletion(&output);
-    output.clear_callback();
-    output.clear_result();
-    output.set_consumed(true);
+    commands::Output output = inline_ghost_.display;
+    session::PrepareInlineReplay(&output);
     *command->mutable_output() = std::move(output);
     inline_ghost_.shown.clear();
+    inline_ghost_.visible_upto.clear();
     return true;
   }
-  if (!session::IsInlineAcceptKey(
+  // Tab (whatever the accept key is): only the next word of the gray text.
+  // The accept key (Enter by default, or →): all of the gray text.
+  const bool one_word = session::IsInlineWordKey(key);
+  if (!one_word &&
+      !session::IsInlineAcceptKey(
           key, context_->GetConfig().run_with_you_inline_accept_key())) {
     return false;
+  }
+  std::string insert = inline_ghost_.shown;
+  if (one_word) {
+    const std::string& upto = inline_ghost_.visible_upto;
+    const size_t typed_chars =
+        Util::CharsLen(upto) - Util::CharsLen(inline_ghost_.shown);
+    const std::string word = session::NextInlineWord(
+        inline_ghost_.full_key, inline_ghost_.word_starts, typed_chars,
+        /*min_chars=*/1);
+    if (!word.empty() && absl::StartsWith(inline_ghost_.shown, word)) {
+      insert = word;
+    }
   }
   // Type the gray reading, one character at a time, through the normal
   // insertion path (as kana input would), so that live conversion, Zenz and
   // the suggestion behave as for typed text.
-  const std::vector<std::string> chars =
-      Util::SplitStringToUtf8Chars(inline_ghost_.shown);
+  const std::vector<std::string> chars = Util::SplitStringToUtf8Chars(insert);
   inline_ghost_.shown.clear();
-  inline_ghost_.base_key.clear();
-  inline_ghost_.suffix.clear();
+  inline_ghost_.visible_upto.clear();
+  if (one_word) {
+    // The rest of the same completion shows at once, word by word.
+    inline_ghost_.show_now = true;
+  } else {
+    inline_ghost_.base_key.clear();
+    inline_ghost_.full_key.clear();
+    inline_ghost_.word_starts.clear();
+  }
   UpdateTime();
   UpdatePreferences(command);
   commands::Command sub;
@@ -12419,9 +12463,53 @@ bool Session::MaybeHandleInlineCompletionKey(commands::Command* command) {
   return true;
 }
 
-void Session::DecorateInlineCompletion(commands::Command* command) {
+void Session::ScheduleInlineCompletionRefresh(commands::Output* output) {
+  if (inline_refresh_generation_ == inline_key_generation_) {
+    return;  // already scheduled for this key
+  }
+  const int64_t elapsed_msec = absl::ToInt64Milliseconds(
+      Clock::GetAbslTime() - inline_last_key_time_);
+  const int64_t delay =
+      std::clamp<int64_t>(session::kInlinePauseMsec - elapsed_msec, 1,
+                          session::kInlinePauseMsec);
+  commands::Output::Callback* callback =
+      output->mutable_inline_completion_callback();
+  callback->mutable_session_command()->set_type(
+      commands::SessionCommand::REFRESH_INLINE_COMPLETION);
+  callback->mutable_session_command()->set_inline_completion_generation(
+      inline_key_generation_);
+  callback->set_delay_millisec(static_cast<uint32_t>(delay));
+  inline_refresh_generation_ = inline_key_generation_;
+}
+
+void Session::RefreshInlineCompletion(commands::Command* command) {
+  const bool current =
+      command->input().command().inline_completion_generation() ==
+      inline_key_generation_;
+  if ((context_->state() &
+       (ImeContext::COMPOSITION | ImeContext::CONVERSION)) &&
+      inline_ghost_.has_display) {
+    // The output on screen again (the live conversion / Zenz display is not
+    // rebuilt), with the gray text when the user has paused.
+    commands::Output output = inline_ghost_.display;
+    session::PrepareInlineReplay(&output);
+    *command->mutable_output() = std::move(output);
+    DecorateInlineCompletion(command, /*from_key=*/false,
+                             /*refresh_now=*/current);
+    return;
+  }
+  // Nothing is being typed any more: answer like a stale delayed live
+  // conversion callback in this state.
+  command->mutable_output()->set_consumed(true);
+  OutputFromState(command);
+}
+
+void Session::DecorateInlineCompletion(commands::Command* command,
+                                       bool from_key, bool refresh_now) {
   commands::Output* output = command->mutable_output();
   session::StripInlineCompletion(output);
+  output->clear_inline_completion_callback();
+  const bool show_now = std::exchange(inline_ghost_.show_now, false);
   // A commit or a cancel ends the sentence.
   if (output->has_result() || context_->state() == ImeContext::PRECOMPOSITION ||
       context_->state() == ImeContext::DIRECT) {
@@ -12431,11 +12519,15 @@ void Session::DecorateInlineCompletion(commands::Command* command) {
   // An output without preedit (a status query, for example) does not change
   // what is on screen.
   if (!output->has_preedit()) return;
+  const std::string visible_upto = std::move(inline_ghost_.visible_upto);
+  inline_ghost_.visible_upto.clear();
   inline_ghost_.shown.clear();
-  if (!InlineCompletionEnabled() || inline_ghost_.blocked ||
-      !output->has_preedit()) {
-    return;
+  // Only a client that shows gray text sends the delayed refresh back.
+  if (context_->client_capability().inline_completion()) {
+    inline_ghost_.display = *output;
+    inline_ghost_.has_display = true;
   }
+  if (!InlineCompletionEnabled() || inline_ghost_.blocked) return;
   const bool typing =
       context_->state() == ImeContext::COMPOSITION ||
       (context_->state() == ImeContext::CONVERSION &&
@@ -12452,13 +12544,50 @@ void Session::DecorateInlineCompletion(commands::Command* command) {
   if (output->has_all_candidate_words()) {
     NoteInlineCompletionSource(key, *output);
   }
-  if (!session::IsKanaOnly(key)) return;  // unfinished romaji: wait
-  const std::string rest = session::RemainingInlineSuffix(
-      inline_ghost_.base_key, inline_ghost_.suffix, key);
-  if (rest.empty()) return;
-  session::AppendInlineCompletion(rest, output);
-  inline_ghost_.shown = rest;
-  inline_ghost_.last_output = *output;
+  std::string kana, tail;
+  if (!session::SplitPendingRomaji(key, &kana, &tail) || kana.empty()) return;
+  const InlineGhost& ghost = inline_ghost_;
+  if (ghost.full_key.empty() || !absl::StartsWith(kana, ghost.base_key) ||
+      !absl::StartsWith(ghost.full_key, kana) ||
+      kana.size() >= ghost.full_key.size()) {
+    return;  // no completion, or the typed text left it
+  }
+  // Typing along the gray text on screen: it only gets shorter.
+  const bool along = visible_upto.size() > kana.size() &&
+                     absl::StartsWith(visible_upto, kana) &&
+                     absl::StartsWith(ghost.full_key, visible_upto);
+  if (!tail.empty()) {
+    // An unfinished romaji letter: hidden for this key, and kept only when
+    // the letter can still become the next gray kana (a mismatch drops it).
+    if (along && session::RomajiCouldStart(
+                     tail, absl::string_view(visible_upto).substr(kana.size()))) {
+      inline_ghost_.visible_upto = visible_upto;
+    }
+    return;
+  }
+  std::string gray;
+  if (along) {
+    gray = visible_upto.substr(kana.size());
+  } else {
+    // After Tab even a last single character is shown.
+    gray = session::NextInlineWord(
+        ghost.full_key, ghost.word_starts, Util::CharsLen(kana),
+        show_now ? 1 : session::kInlineMinSuffixChars);
+    if (gray.empty()) return;
+    // New gray text only after a pause: on the delayed refresh, on another
+    // timer output that comes late enough, or right after Tab took a word.
+    const bool paused =
+        show_now || refresh_now ||
+        (!from_key && Clock::GetAbslTime() - inline_last_key_time_ >=
+                          absl::Milliseconds(session::kInlinePauseMsec));
+    if (!paused) {
+      ScheduleInlineCompletionRefresh(output);
+      return;
+    }
+  }
+  session::AppendInlineCompletion(gray, output);
+  inline_ghost_.shown = gray;
+  inline_ghost_.visible_upto = kana + gray;
 }
 
 // sakiyomi: the current topic (RAM-only topic memory, last 30 minutes) as

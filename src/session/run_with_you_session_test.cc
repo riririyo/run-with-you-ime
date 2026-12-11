@@ -43,6 +43,10 @@
 #include <vector>
 
 #include "absl/log/check.h"
+#include "absl/strings/match.h"
+#include "absl/time/time.h"
+#include "base/clock.h"
+#include "base/clock_mock.h"
 #include "composer/key_parser.h"
 #include "composer/table.h"
 #include "config/config_handler.h"
@@ -58,6 +62,7 @@
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
 #include "session/session.h"
+#include "session/inline_completion.h"
 #include "session/session_handler.h"
 #include "testing/gunit.h"
 #include "testing/mozctest.h"
@@ -359,11 +364,20 @@ class InlineCompletionSessionTest : public RunWithYouSessionTest {
       command.Clear();
       ASSERT_TRUE(session_->Commit(&command));
     }
+    // From here on the test moves the time (the pause before gray text).
+    clock_ = std::make_unique<ScopedClockMock>(Clock::GetAbslTime());
+  }
+
+  void TearDown() override {
+    clock_.reset();
+    RunWithYouSessionTest::TearDown();
   }
 
   // Types like the client does (SendKey), so that the gray text is added.
+  // Keys come quickly (20 ms apart).
   void SendChars(const std::string& chars, commands::Command* command) {
     for (const char c : chars) {
+      (*clock_)->Advance(absl::Milliseconds(20));
       command->Clear();
       command->mutable_input()->set_type(commands::Input::SEND_KEY);
       command->mutable_input()->mutable_key()->set_key_code(c);
@@ -372,25 +386,52 @@ class InlineCompletionSessionTest : public RunWithYouSessionTest {
   }
   bool SendSpecial(commands::KeyEvent::SpecialKey key,
                    commands::Command* command) {
+    (*clock_)->Advance(absl::Milliseconds(20));
     command->Clear();
     command->mutable_input()->set_type(commands::Input::SEND_KEY);
     command->mutable_input()->mutable_key()->set_special_key(key);
     return session_->SendKey(command);
   }
+  // The user stops typing: the client sends the delayed gray text refresh
+  // that the output asked for (`saved` when it came with an earlier output).
+  // False when no refresh was asked for.
+  bool Pause(commands::Command* command,
+             const commands::Output::Callback* saved = nullptr) {
+    commands::Output::Callback callback;
+    if (saved != nullptr) {
+      callback = *saved;
+    } else if (command->output().has_inline_completion_callback()) {
+      callback = command->output().inline_completion_callback();
+    } else {
+      return false;
+    }
+    (*clock_)->Advance(absl::Milliseconds(callback.delay_millisec()));
+    command->Clear();
+    command->mutable_input()->set_type(commands::Input::SEND_COMMAND);
+    *command->mutable_input()->mutable_command() = callback.session_command();
+    return session_->SendCommand(command);
+  }
+
+  std::unique_ptr<ScopedClockMock> clock_;
 };
 
 TEST_F(InlineCompletionSessionTest, GrayTextAcceptAndBackspace) {
   commands::Command command;
   SendChars("kyouha", &command);
   ASSERT_TRUE(command.output().has_preedit()) << Dump(command.output());
+  // Not while typing: only after a pause.
+  EXPECT_FALSE(command.output().has_inline_completion());
+  ASSERT_TRUE(Pause(&command));
   // Whatever the (mock) dictionary or the history suggests confidently.
   const std::string gray = command.output().inline_completion();
   ASSERT_FALSE(gray.empty()) << Dump(command.output());
+  EXPECT_FALSE(command.output().has_result());
   EXPECT_EQ(Preedit(command.output(), false), "きょうは");
   EXPECT_EQ(Preedit(command.output(), true), "きょうは" + gray);
   EXPECT_EQ(command.output().preedit().cursor(), 4);  // before the gray text
 
-  // Enter takes the gray text into the uncommitted text; nothing committed.
+  // Enter takes all of the gray text into the uncommitted text; nothing
+  // committed.
   ASSERT_TRUE(SendSpecial(commands::KeyEvent::ENTER, &command));
   EXPECT_FALSE(command.output().has_result()) << Dump(command.output());
   EXPECT_EQ(Preedit(command.output(), false), "きょうは" + gray);
@@ -401,6 +442,7 @@ TEST_F(InlineCompletionSessionTest, GrayTextAcceptAndBackspace) {
 
   // Backspace removes only the gray text, and none comes back in the sentence.
   SendChars("kyouha", &command);
+  ASSERT_TRUE(Pause(&command));
   ASSERT_FALSE(command.output().inline_completion().empty());
   ASSERT_TRUE(SendSpecial(commands::KeyEvent::BACKSPACE, &command));
   EXPECT_EQ(Preedit(command.output(), true), "きょうは");
@@ -408,9 +450,163 @@ TEST_F(InlineCompletionSessionTest, GrayTextAcceptAndBackspace) {
   SendChars("i", &command);
   EXPECT_FALSE(command.output().has_inline_completion());
   EXPECT_EQ(Preedit(command.output(), true), "きょうはい");
+  Pause(&command);
+  EXPECT_FALSE(command.output().has_inline_completion());
   // After the commit it may come again.
   ASSERT_TRUE(SendSpecial(commands::KeyEvent::ENTER, &command));
   ASSERT_TRUE(command.output().has_result());
+}
+
+TEST_F(InlineCompletionSessionTest, ShownOnlyAfterAPauseInTyping) {
+  commands::Command command;
+  SendChars("kyouha", &command);
+  EXPECT_FALSE(command.output().has_inline_completion());
+  // The output asks the client to come back after the pause.
+  ASSERT_TRUE(command.output().has_inline_completion_callback())
+      << Dump(command.output());
+  const commands::Output::Callback& callback =
+      command.output().inline_completion_callback();
+  EXPECT_EQ(callback.session_command().type(),
+            commands::SessionCommand::REFRESH_INLINE_COMPLETION);
+  EXPECT_EQ(callback.delay_millisec(), session::kInlinePauseMsec);
+
+  // Another output soon after the key: still nothing, and only one refresh
+  // per key.
+  auto send_none = [&]() {
+    command.Clear();
+    command.mutable_input()->set_type(commands::Input::SEND_COMMAND);
+    command.mutable_input()->mutable_command()->set_type(
+        commands::SessionCommand::NONE);
+    session_->SendCommand(&command);
+  };
+  (*clock_)->Advance(absl::Milliseconds(100));
+  send_none();
+  EXPECT_FALSE(command.output().has_inline_completion());
+  EXPECT_FALSE(command.output().has_inline_completion_callback());
+  // Once the pause is long enough, any output shows it (the clock decides).
+  (*clock_)->Advance(absl::Milliseconds(session::kInlinePauseMsec));
+  send_none();
+  ASSERT_TRUE(command.output().has_preedit()) << Dump(command.output());
+  EXPECT_FALSE(command.output().inline_completion().empty())
+      << Dump(command.output());
+  EXPECT_EQ(Preedit(command.output(), false), "きょうは");
+}
+
+TEST_F(InlineCompletionSessionTest, RefreshIsStaleAfterAnotherKey) {
+  commands::Command command;
+  SendChars("kyouha", &command);
+  ASSERT_TRUE(command.output().has_inline_completion_callback());
+  const commands::Output::Callback older =
+      command.output().inline_completion_callback();
+  // A key before the refresh fires: the refresh of the older key shows
+  // nothing.
+  SendChars("i", &command);
+  EXPECT_FALSE(command.output().has_inline_completion());
+  ASSERT_TRUE(command.output().has_inline_completion_callback())
+      << Dump(command.output());
+  const commands::Output::Callback newer =
+      command.output().inline_completion_callback();
+  // The older refresh fires 350 ms after the older key, i.e. soon after the
+  // newer key.
+  (*clock_)->Advance(absl::Milliseconds(100));
+  command.Clear();
+  command.mutable_input()->set_type(commands::Input::SEND_COMMAND);
+  *command.mutable_input()->mutable_command() = older.session_command();
+  ASSERT_TRUE(session_->SendCommand(&command));
+  EXPECT_FALSE(command.output().has_inline_completion());
+  EXPECT_EQ(Preedit(command.output(), true), "きょうはい");
+  EXPECT_FALSE(command.output().has_result());
+  // The newer one, after the pause, shows it.
+  ASSERT_TRUE(Pause(&command, &newer));
+  EXPECT_FALSE(command.output().inline_completion().empty())
+      << Dump(command.output());
+  EXPECT_EQ(Preedit(command.output(), false), "きょうはい");
+}
+
+TEST_F(InlineCompletionSessionTest, TypingAlongShrinksMismatchClears) {
+  commands::Command command;
+  SendChars("kyouha", &command);
+  ASSERT_TRUE(Pause(&command));
+  const std::string gray = command.output().inline_completion();
+  ASSERT_FALSE(gray.empty()) << Dump(command.output());
+  if (!absl::StartsWith(gray, "い")) {  // "いいてんき" from the history
+    GTEST_SKIP() << "the mock suggested another completion: " << gray;
+  }
+
+  // A matching key: shorter at once, in the same key event (no pause).
+  SendChars("i", &command);
+  EXPECT_EQ(command.output().inline_completion(), gray.substr(3))
+      << Dump(command.output());
+  EXPECT_EQ(Preedit(command.output(), false), "きょうはい");
+
+  // A romaji letter that cannot become the next gray kana ("k" for "い"):
+  // gone at once.
+  SendChars("k", &command);
+  EXPECT_FALSE(command.output().has_inline_completion());
+  // ...and it does not come back when the letter becomes "か".
+  SendChars("a", &command);
+  EXPECT_FALSE(command.output().has_inline_completion());
+  EXPECT_EQ(Preedit(command.output(), true), "きょうはいか");
+}
+
+TEST_F(InlineCompletionSessionTest, MismatchingKanaClearsInTheSameKey) {
+  commands::Command command;
+  SendChars("kyouha", &command);
+  ASSERT_TRUE(Pause(&command));
+  ASSERT_FALSE(command.output().inline_completion().empty());
+  SendChars("o", &command);  // "お" is not the next gray kana
+  EXPECT_FALSE(command.output().has_inline_completion());
+  EXPECT_EQ(Preedit(command.output(), true), "きょうはお");
+}
+
+TEST_F(InlineCompletionSessionTest, TabTakesOneWordEnterTakesAll) {
+  commands::Command command;
+  SendChars("kyouha", &command);
+  ASSERT_TRUE(Pause(&command));
+  const std::string gray = command.output().inline_completion();
+  ASSERT_FALSE(gray.empty()) << Dump(command.output());
+
+  // Tab (the accept key is Enter): the next word of the gray text only.
+  ASSERT_TRUE(SendSpecial(commands::KeyEvent::TAB, &command));
+  EXPECT_FALSE(command.output().has_result()) << Dump(command.output());
+  const std::string after_tab = Preedit(command.output(), false);
+  ASSERT_TRUE(absl::StartsWith(after_tab, "きょうは")) << after_tab;
+  const std::string word = after_tab.substr(std::string("きょうは").size());
+  EXPECT_FALSE(word.empty());
+  EXPECT_TRUE(absl::StartsWith(gray, word)) << word << " / " << gray;
+  // What is left of the same completion is gray at once (no pause needed).
+  const std::string rest = command.output().inline_completion();
+  if (word.size() < gray.size()) {
+    EXPECT_FALSE(rest.empty()) << Dump(command.output());
+  }
+
+  // Enter takes all of what is gray now, and commits nothing.
+  if (!rest.empty()) {
+    ASSERT_TRUE(SendSpecial(commands::KeyEvent::ENTER, &command));
+    EXPECT_FALSE(command.output().has_result());
+    EXPECT_EQ(Preedit(command.output(), false), after_tab + rest);
+  }
+  ASSERT_TRUE(SendSpecial(commands::KeyEvent::ENTER, &command));
+  ASSERT_TRUE(command.output().has_result());
+  EXPECT_TRUE(absl::StartsWith(command.output().result().value(),
+                               "きょうは" + word));
+}
+
+TEST_F(InlineCompletionSessionTest, TabWithTabAsAcceptKeyTakesOneWord) {
+  config::Config config = config_;
+  config.set_run_with_you_inline_accept_key(config::Config::INLINE_ACCEPT_TAB);
+  session_->SetConfig(config);
+  commands::Command command;
+  SendChars("kyouha", &command);
+  ASSERT_TRUE(Pause(&command));
+  const std::string gray = command.output().inline_completion();
+  ASSERT_FALSE(gray.empty()) << Dump(command.output());
+  ASSERT_TRUE(SendSpecial(commands::KeyEvent::TAB, &command));
+  EXPECT_FALSE(command.output().has_result());
+  const std::string after_tab = Preedit(command.output(), false);
+  ASSERT_TRUE(absl::StartsWith(after_tab, "きょうは"));
+  EXPECT_TRUE(absl::StartsWith(
+      gray, after_tab.substr(std::string("きょうは").size())));
 }
 
 TEST_F(InlineCompletionSessionTest, OffBySettingOrWithoutClientSupport) {
@@ -420,6 +616,7 @@ TEST_F(InlineCompletionSessionTest, OffBySettingOrWithoutClientSupport) {
   commands::Command command;
   SendChars("kyouha", &command);
   EXPECT_FALSE(command.output().has_inline_completion());
+  EXPECT_FALSE(command.output().has_inline_completion_callback());
   ASSERT_TRUE(SendSpecial(commands::KeyEvent::ENTER, &command));
   EXPECT_TRUE(command.output().has_result());  // Enter commits as before
 
@@ -427,6 +624,7 @@ TEST_F(InlineCompletionSessionTest, OffBySettingOrWithoutClientSupport) {
   session_->set_client_capability(commands::Capability());
   SendChars("kyouha", &command);
   EXPECT_FALSE(command.output().has_inline_completion());
+  EXPECT_FALSE(command.output().has_inline_completion_callback());
 }
 
 // The "覚えました" notice prepared during a command goes into its output once.

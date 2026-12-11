@@ -745,18 +745,40 @@ class Session {
   // sakiyomi stage 3: gray text after the typed text (inline completion).
   // See session/inline_completion.h and SAKIYOMI.md.
   struct InlineGhost {
-    std::string base_key;  // the reading the suffix was computed for
-    std::string suffix;    // the gray reading that follows base_key
+    std::string base_key;  // the reading the completion was picked for
+    std::string full_key;  // the whole reading of the picked completion
+    std::vector<size_t> word_starts;  // in full_key (InlineWordStarts)
     bool blocked = false;  // Backspace removed it: none until the next commit
     std::string shown;     // the gray text of the last output ("" = none)
-    commands::Output last_output;  // the last output with gray text
+    // The typed reading plus the gray text on screen ("" = none). While the
+    // user types along it, it only gets shorter (no pause needed).
+    std::string visible_upto;
+    bool show_now = false;  // Tab took a word: show the next one at once
+    // The last output on screen, without gray text (Backspace and the delayed
+    // refresh send it again).
+    commands::Output display;
+    bool has_display = false;
   };
   InlineGhost inline_ghost_;
+  // Counts key events; the delayed refresh carries it to detect new keys.
+  uint32_t inline_key_generation_ = 0;
+  uint32_t inline_refresh_generation_ = 0;  // a refresh is scheduled for it
+  absl::Time inline_last_key_time_ = absl::InfinitePast();
   bool InlineCompletionEnabled() const;
-  // Accept key / first Backspace while gray text is shown. True when handled.
+  // Accept key / Tab / first Backspace while gray text is shown. True when
+  // handled.
   bool MaybeHandleInlineCompletionKey(commands::Command* command);
-  // Adds the gray text to the output of a key or a timer command.
-  void DecorateInlineCompletion(commands::Command* command);
+  // Adds the gray text to the output of a key or a timer command. New gray
+  // text only appears after a pause in typing (`from_key` is a key event,
+  // `refresh_now` a current REFRESH_INLINE_COMPLETION).
+  void DecorateInlineCompletion(commands::Command* command, bool from_key,
+                                bool refresh_now = false);
+  // Asks the client to come back (REFRESH_INLINE_COMPLETION) once the pause
+  // is long enough.
+  void ScheduleInlineCompletionRefresh(commands::Output* output);
+  // REFRESH_INLINE_COMPLETION: the output on screen again, with gray text if
+  // the user has paused.
+  void RefreshInlineCompletion(commands::Command* command);
   // Remembers the confident completion of a suggestion that was computed
   // anyway for this keystroke (no extra prediction).
   void NoteInlineCompletionSource(absl::string_view typed_key,

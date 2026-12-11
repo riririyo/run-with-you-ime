@@ -276,6 +276,25 @@ bool OnSwitchInputModeAsync(TipTextService* text_service, ITfContext* context,
   return SUCCEEDED(hr) && SUCCEEDED(edit_session_result);
 }
 
+// sakiyomi: the gray text (inline completion) has its own delayed callback,
+// independent of Output.callback (live conversion / Zenz). It is posted like
+// any other delayed session command and never handled synchronously.
+void PostInlineCompletionCallback(TipTextService* text_service,
+                                  ITfContext* context, Output* output) {
+  if (output == nullptr || !output->has_inline_completion_callback()) {
+    return;
+  }
+  const Output::Callback& callback = output->inline_completion_callback();
+  if (callback.has_session_command() &&
+      callback.session_command().type() ==
+          SessionCommand::REFRESH_INLINE_COMPLETION &&
+      callback.delay_millisec() > 0) {
+    text_service->PostDelayedSessionCommand(
+        context, callback.session_command(), callback.delay_millisec());
+  }
+  output->clear_inline_completion_callback();
+}
+
 // This class is an implementation class for the ITfEditSession classes, which
 // is an observer for exclusively updating the text store of a TSF thread
 // manager.
@@ -325,6 +344,7 @@ class AsyncSessionCommandEditSessionImpl final
         output.clear_callback();
       }
     }
+    PostInlineCompletionCallback(text_service_.get(), context_.get(), &output);
 
     return TipEditSessionImpl::UpdateContext(
         text_service_.get(), context_.get(), write_cookie, output);
@@ -652,6 +672,7 @@ bool OnOutputReceivedImpl(TipTextService* text_service,
   if (should_consume_key_event != nullptr) {
     *should_consume_key_event = false;
   }
+  PostInlineCompletionCallback(text_service, context, &new_output);
   if (new_output.has_callback() &&
       new_output.callback().has_session_command() &&
       new_output.callback().session_command().has_type()) {

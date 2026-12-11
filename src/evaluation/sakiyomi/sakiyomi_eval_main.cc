@@ -58,6 +58,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -716,8 +717,25 @@ class Evaluator {
     session_->SendKey(&cmd);
     Latencies("key").push_back(
         std::chrono::duration<double, std::micro>(SteadyClock::now() - t0).count());
+    std::optional<commands::SessionCommand> inline_refresh;
+    if (cmd.output().has_inline_completion_callback()) {
+      inline_refresh = cmd.output().inline_completion_callback().session_command();
+    }
     RunCallbacks(&cmd);
     if (settle_zenz) SettleZenz(&cmd);
+    if (cmd.output().has_inline_completion_callback()) {
+      inline_refresh = cmd.output().inline_completion_callback().session_command();
+    }
+    // The gray text shows only after a pause in typing: measure it as if the
+    // user paused after every key (the client's delayed refresh).
+    if (inline_refresh.has_value()) {
+      commands::Command cb;
+      cb.mutable_input()->set_type(commands::Input::SEND_COMMAND);
+      *cb.mutable_input()->mutable_command() = *inline_refresh;
+      FillContext(&cb);
+      session_->SendCommand(&cb);
+      if (cb.output().has_preedit()) cmd = cb;
+    }
     return cmd.output();
   }
 
