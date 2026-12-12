@@ -40,6 +40,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/flags/flag.h"
 #include "absl/log/log.h"
@@ -53,6 +54,7 @@
 #include "base/version.h"
 #include "base/vlog.h"
 #include "base/util.h"
+#include "composer/composer.h"
 #include "composer/table.h"
 #include "config/character_form_manager.h"
 #include "config/config_handler.h"
@@ -66,6 +68,7 @@
 #include "session/common.h"
 #include "session/keymap.h"
 #include "session/session.h"
+#include "session/typing_history.h"
 #include "session/zenz_context_request.h"
 
 #ifndef MOZC_DISABLE_SESSION_WATCHDOG
@@ -601,7 +604,15 @@ bool SessionHandler::SendKey(commands::Command* command) {
     LOG(WARNING) << "SessionID " << id << " is not available";
     return false;
   }
+  const bool record_typing = ApplyTypingHistoryConfig();
+  std::string typing_before;
+  if (record_typing) {
+    typing_before = (*session)->context().composer().GetStringForPreedit();
+  }
   (*session)->SendKey(command);
+  if (record_typing) {
+    ObserveTypingHistory(id, typing_before, **session, *command);
+  }
   MaybeUpdateConfig(command);
   return true;
 }
@@ -639,15 +650,123 @@ bool SessionHandler::TestSendKey(commands::Command* command) {
 }
 
 bool SessionHandler::SendCommand(commands::Command* command) {
+  if (command->input().has_command() &&
+      command->input().command().type() ==
+          commands::SessionCommand::RECORD_TYPING_HISTORY) {
+    // sakiyomi typing history: changes no session state, needs no session.
+    RecordTypingHistoryFromClient(*command);
+    return true;
+  }
   const SessionID id = command->input().id();
   std::unique_ptr<session::Session>* session = session_map_->MutableLookup(id);
   if (session == nullptr || !*session) {
     LOG(WARNING) << "SessionID " << id << " is not available";
     return false;
   }
+  const bool record_typing = ApplyTypingHistoryConfig();
+  std::string typing_before;
+  if (record_typing) {
+    typing_before = (*session)->context().composer().GetStringForPreedit();
+  }
   (*session)->SendCommand(command);
+  if (record_typing) {
+    ObserveTypingHistory(id, typing_before, **session, *command);
+  }
   MaybeUpdateConfig(command);
   return true;
+}
+
+bool SessionHandler::ApplyTypingHistoryConfig() {
+  const config::Config& config =
+      config_ != nullptr ? *config_ : config::ConfigHandler::DefaultConfig();
+  session::TypingHistory::Apply(config.run_with_you_typing_history(),
+                                config.run_with_you_typing_history_minutes());
+  return config.run_with_you_typing_history();
+}
+
+namespace {
+
+// Password, private (IS_PRIVATE) and incognito input is kept only as "＊".
+bool ShouldMaskTypingHistory(const commands::Context& context,
+                             const config::Config* config,
+                             commands::Context::InputFieldType field_type) {
+  if (context.input_field_type() == commands::Context::PASSWORD ||
+      field_type == commands::Context::PASSWORD) {
+    return true;
+  }
+  if (context.is_private_input()) return true;
+  return config != nullptr && config->incognito_mode();
+}
+
+}  // namespace
+
+void SessionHandler::ObserveTypingHistory(SessionID id,
+                                          absl::string_view before,
+                                          const session::Session& session,
+                                          const commands::Command& command) {
+  const commands::Input& input = command.input();
+  if (input.has_context() && input.context().has_application_exe_name()) {
+    typing_history_app_[id] = input.context().application_exe_name();
+  }
+  const auto app_it = typing_history_app_.find(id);
+  const absl::string_view app =
+      app_it == typing_history_app_.end() ? "" : app_it->second;
+  const bool mask = ShouldMaskTypingHistory(
+      input.context(), config_.get(),
+      session.context().composer().GetInputFieldType());
+
+  const commands::Output& output = command.output();
+  if (output.has_result() && !output.result().value().empty()) {
+    session::TypingHistory::RecordTyped(output.result().value(), app, mask);
+    return;
+  }
+  if (before.empty()) return;
+  const std::string after = session.context().composer().GetStringForPreedit();
+  if (after == before) return;
+
+  if (input.type() == commands::Input::SEND_KEY && input.has_key() &&
+      input.key().has_special_key() &&
+      (input.key().special_key() == commands::KeyEvent::BACKSPACE ||
+       input.key().special_key() == commands::KeyEvent::DEL)) {
+    // Characters taken out of the composition ("かいぎ" -> "かい": "ぎ").
+    const std::string removed =
+        session::TypingHistoryLog::RemovedText(before, after);
+    if (!removed.empty()) {
+      session::TypingHistory::RecordDeleted(
+          removed, app,
+          input.key().special_key() == commands::KeyEvent::BACKSPACE, mask);
+    }
+    return;
+  }
+  if (after.empty()) {
+    // The composition was thrown away without a commit (Esc, revert).
+    session::TypingHistory::RecordDeleted(before, app, /*backward=*/false,
+                                          mask);
+  }
+}
+
+void SessionHandler::RecordTypingHistoryFromClient(
+    const commands::Command& command) {
+  const commands::SessionCommand& cmd = command.input().command();
+  if (cmd.typing_history_clear()) {
+    session::TypingHistory::Clear();
+    return;
+  }
+  if (!ApplyTypingHistoryConfig() || cmd.text().empty()) return;
+  const commands::Context& context = command.input().context();
+  std::string app = context.application_exe_name();
+  if (app.empty()) {
+    const auto it = typing_history_app_.find(command.input().id());
+    if (it != typing_history_app_.end()) app = it->second;
+  }
+  const bool mask =
+      ShouldMaskTypingHistory(context, config_.get(), commands::Context::NORMAL);
+  if (cmd.typing_history_deleted()) {
+    session::TypingHistory::RecordDeleted(
+        cmd.text(), app, cmd.typing_history_backward(), mask);
+  } else {
+    session::TypingHistory::RecordTyped(cmd.text(), app, mask);
+  }
 }
 
 void SessionHandler::MaybeReloadEngine(commands::Command* command) {
@@ -744,6 +863,7 @@ bool SessionHandler::CreateSession(commands::Command* command) {
 }
 
 bool SessionHandler::DeleteSession(commands::Command* command) {
+  typing_history_app_.erase(command->input().id());
   DeleteSessionID(command->input().id());
   engine_->Sync();
   return true;

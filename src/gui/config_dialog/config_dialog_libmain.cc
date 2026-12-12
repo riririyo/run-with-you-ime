@@ -39,6 +39,7 @@
 #include "gui/base/singleton_window_helper.h"
 #include "gui/base/util.h"
 #include "gui/config_dialog/config_dialog.h"
+#include "gui/config_dialog/typing_history_dialog.h"
 
 int RunConfigDialog(int argc, char *argv[]) {
   Q_INIT_RESOURCE(qrc_config_dialog);
@@ -60,4 +61,19 @@ int RunConfigDialog(int argc, char *argv[]) {
   mozc_config.show();
   mozc_config.raise();
   return app->exec();
+}
+
+// sakiyomi: "打った文字の履歴" in the language bar menu.
+int RunTypingHistoryDialog(int argc, char *argv[]) {
+  auto app = mozc::gui::GuiUtil::InitQt(argc, argv);
+
+  std::string name = "typing_history_dialog.";
+  name += mozc::SystemUtil::GetDesktopNameAsString();
+  mozc::gui::SingletonWindowHelper window_helper(name);
+  if (window_helper.FindPreviousWindow()) {
+    window_helper.ActivatePreviousWindow();
+    return -1;
+  }
+  mozc::gui::TypingHistoryDialog::Run(nullptr);
+  return 0;
 }

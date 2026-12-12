@@ -33,7 +33,9 @@
 #include <wil/com.h>
 #include <windows.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -250,6 +252,151 @@ void FillMozcContextCommon(TipTextService* text_service, ITfContext* context,
   }
 }
 
+// Run with you: the typing history (setting, off by default). Committed text
+// and deletions inside a composition are recorded by the server. Two cases
+// never reach the server as an eaten key, so the TIP reports them here:
+//  * Backspace / Delete on text that is already in the document (IME on).
+//  * Keys typed into a password field, where the IME is forced off. Only one
+//    "＊" per key is ever sent; the real character is never read.
+constexpr char kTypingHistoryMask[] = "\xEF\xBC\x8A";  // "＊"
+
+bool IsTypingHistoryPrintableKey(BYTE vk) {
+  if (vk >= '0' && vk <= '9') return true;
+  if (vk >= 'A' && vk <= 'Z') return true;
+  if (vk >= VK_NUMPAD0 && vk <= VK_DIVIDE && vk != VK_SEPARATOR) return true;
+  if (vk == VK_SPACE || vk == VK_PACKET) return true;
+  if ((vk >= VK_OEM_1 && vk <= VK_OEM_3) || (vk >= VK_OEM_4 && vk <= VK_OEM_8) ||
+      vk == VK_OEM_102) {
+    return true;
+  }
+  return false;
+}
+
+// One character (a surrogate pair or CRLF kept together) at the end of
+// |text| when |from_end|, otherwise at its start.
+std::wstring TypingHistoryOneChar(const std::wstring& text, bool from_end) {
+  const size_t len = text.size();
+  if (len == 0) return std::wstring();
+  if (from_end) {
+    size_t n = 1;
+    if (len >= 2 && IS_LOW_SURROGATE(text[len - 1]) &&
+        IS_HIGH_SURROGATE(text[len - 2])) {
+      n = 2;
+    } else if (len >= 2 && text[len - 1] == L'\n' && text[len - 2] == L'\r') {
+      n = 2;
+    }
+    return text.substr(len - n);
+  }
+  size_t n = 1;
+  if (len >= 2 && IS_HIGH_SURROGATE(text[0]) && IS_LOW_SURROGATE(text[1])) {
+    n = 2;
+  } else if (len >= 2 && text[0] == L'\r' && text[1] == L'\n') {
+    n = 2;
+  }
+  return text.substr(0, n);
+}
+
+void MaybeRecordTypingHistory(TipTextService* text_service,
+                              ITfContext* context,
+                              TipPrivateContext* private_context,
+                              const VirtualKey& vk, bool is_key_down,
+                              bool open, bool eaten,
+                              const KeyboardStatus& keyboard_status) {
+  if (!is_key_down || eaten || private_context == nullptr) return;
+  if (keyboard_status.IsPressed(VK_CONTROL) ||
+      keyboard_status.IsPressed(VK_MENU) ||
+      keyboard_status.IsPressed(VK_LWIN) ||
+      keyboard_status.IsPressed(VK_RWIN)) {
+    return;
+  }
+  const BYTE key = vk.virtual_key();
+  const bool is_back = key == VK_BACK;
+  const bool is_delete = key == VK_DELETE;
+  const bool password = text_service->GetThreadContext()
+                            ->GetInputModeManager()
+                            ->IsPasswordInput();
+  if (!is_back && !is_delete &&
+      !(password && !open && IsTypingHistoryPrintableKey(key))) {
+    return;
+  }
+  // The setting is changed in the settings window (another process), so
+  // read the config file again now and then (only for these keys).
+  {
+    thread_local DWORD last_reload = 0;
+    thread_local bool reloaded_once = false;
+    const DWORD now = ::GetTickCount();
+    if (!reloaded_once || now - last_reload > 3000) {
+      config::ConfigHandler::Reload();
+      last_reload = now;
+      reloaded_once = true;
+    }
+  }
+  if (!config::ConfigHandler::GetSharedConfig()
+           ->run_with_you_typing_history()) {
+    return;
+  }
+
+  std::string text;
+  bool deleted = false;
+  if (is_back || is_delete) {
+    if (!open && !password) return;  // direct-mode text is not recorded.
+    deleted = true;
+    if (password) {
+      text = kTypingHistoryMask;
+    } else {
+      TipSurroundingTextInfo info;
+      if (!TipSurroundingText::Get(text_service, context, &info)) return;
+      if (info.in_composition) return;  // the server records this one.
+      if (info.is_password_input_scope) {
+        text = kTypingHistoryMask;
+      } else {
+        std::wstring removed;
+        if (info.has_selected_text && !info.selected_text.empty()) {
+          removed = info.selected_text;
+        } else if (is_back && info.has_preceding_text) {
+          removed = TypingHistoryOneChar(info.preceding_text, true);
+        } else if (is_delete && info.has_following_text) {
+          removed = TypingHistoryOneChar(info.following_text, false);
+        }
+        if (removed.empty() ||
+            TipSurroundingTextUtil::ContainsEmbeddedObject(removed)) {
+          return;
+        }
+        text = WideToUtf8(removed);
+      }
+    }
+  } else if (password && !open && IsTypingHistoryPrintableKey(key)) {
+    text = kTypingHistoryMask;
+  } else {
+    return;
+  }
+
+  // Some applications ask about the same key press more than once.
+  const DWORD now = ::GetTickCount();
+  thread_local BYTE last_key = 0;
+  thread_local DWORD last_tick = 0;
+  thread_local size_t last_text_hash = 0;
+  const size_t text_hash = std::hash<std::string>()(text);
+  if (key == last_key && text_hash == last_text_hash && now - last_tick < 15) {
+    return;
+  }
+  last_key = key;
+  last_tick = now;
+  last_text_hash = text_hash;
+
+  SessionCommand command;
+  command.set_type(SessionCommand::RECORD_TYPING_HISTORY);
+  command.set_text(text);
+  command.set_typing_history_deleted(deleted);
+  command.set_typing_history_backward(deleted && is_back);
+  Context mozc_context;
+  FillMozcContextCommon(text_service, context, &mozc_context);
+  if (password) mozc_context.set_input_field_type(Context::PASSWORD);
+  commands::Output output;
+  private_context->GetClient()->SendCommandWithContext(command, mozc_context,
+                                                       &output);
+}
+
 HRESULT OnTestKey(TipTextService* text_service, ITfContext* context,
                   bool is_key_down, WPARAM wparam, LPARAM lparam, BOOL* eaten) {
   DCHECK(text_service);
@@ -391,6 +538,9 @@ HRESULT OnTestKey(TipTextService* text_service, ITfContext* context,
   }
 
   *eaten = result.should_be_eaten ? TRUE : FALSE;
+  MaybeRecordTypingHistory(text_service, context, private_context, vk,
+                           is_key_down, open, result.should_be_eaten,
+                           keyboard_status);
   return S_OK;
 }
 

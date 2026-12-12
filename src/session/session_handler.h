@@ -37,6 +37,7 @@
 #include <optional>
 #include <string>
 
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/random/random.h"
 #include "absl/strings/string_view.h"
@@ -144,6 +145,17 @@ class SessionHandler {
   // Replaces engine_ with a new instance if it is ready.
   void MaybeReloadEngine(commands::Command* command);
 
+  // sakiyomi typing history (session/typing_history.h). Applies the setting
+  // and returns whether it is on.
+  bool ApplyTypingHistoryConfig();
+  // Records what |command| committed or deleted. |before| is the composition
+  // text (reading, as the composer holds it) before the command ran.
+  void ObserveTypingHistory(SessionID id, absl::string_view before,
+                            const session::Session& session,
+                            const commands::Command& command);
+  // RECORD_TYPING_HISTORY from the client.
+  void RecordTypingHistoryFromClient(const commands::Command& command);
+
   SessionID CreateNewSessionID();
   bool DeleteSessionID(SessionID id);
 
@@ -154,6 +166,9 @@ class SessionHandler {
   // Empty on desktop by default; mobile platforms permit all paths.
   absl::flat_hash_set<std::string> allowed_engine_reload_paths_;
   bool is_available_ = false;
+  // sakiyomi typing history: the application of each session, as the client
+  // last reported it (commands without a context keep the last one).
+  absl::flat_hash_map<SessionID, std::string> typing_history_app_;
   uint32_t max_session_size_ = 0;
   absl::Time last_session_empty_time_ = absl::InfinitePast();
   absl::Time last_cleanup_time_ = absl::InfinitePast();

@@ -131,6 +131,7 @@
 #include "gui/base/external_dictionary_settings_dialog.h"
 #include "gui/config_dialog/keymap_editor.h"
 #include "gui/config_dialog/paste_learn_dialog.h"
+#include "gui/config_dialog/typing_history_dialog.h"
 #include "gui/config_dialog/roman_table_editor.h"
 #include "protocol/config.pb.h"
 #include "renderer/conversion_status_indicator.h"
@@ -885,6 +886,36 @@ ConfigDialog::ConfigDialog()
   helpers_layout->addLayout(copy_row);
   rwy_page_layout->addWidget(helpers);
 
+  // Typing history (typing_history_dialog.h). Off by default; the server
+  // writes typing_history.tsv only while this is on and deletes it when it
+  // is turned off.
+  rwy_page_layout->addWidget(
+      new QLabel(QStringLiteral("打った文字の履歴"), rwy_page));
+  auto* history_box = new QFrame(rwy_page);
+  auto* history_layout = new QVBoxLayout(history_box);
+  history_layout->setContentsMargins(12, 4, 12, 4);
+  rwy_typing_history_ = new QCheckBox(
+      QStringLiteral("打った文字と消した文字の履歴を残す（このPCのファイルにだけ"
+                     "保存。パスワード欄は＊で隠す。オフにすると履歴は消えます）"),
+      history_box);
+  history_layout->addWidget(rwy_typing_history_);
+  auto* history_row = new QHBoxLayout();
+  history_row->addWidget(
+      new QLabel(QStringLiteral("残す時間："), history_box));
+  rwy_typing_history_minutes_ = new QComboBox(history_box);
+  rwy_typing_history_minutes_->addItem(QStringLiteral("30分"), 30);
+  rwy_typing_history_minutes_->addItem(QStringLiteral("1時間"), 60);
+  rwy_typing_history_minutes_->addItem(QStringLiteral("1日"), 1440);
+  history_row->addWidget(rwy_typing_history_minutes_);
+  auto* history_open = new QPushButton(
+      QStringLiteral("打った文字の履歴を見る…"), history_box);
+  history_row->addWidget(history_open);
+  history_row->addStretch(1);
+  history_layout->addLayout(history_row);
+  QObject::connect(history_open, &QPushButton::clicked, this,
+                   [this]() { TypingHistoryDialog::Run(this); });
+  rwy_page_layout->addWidget(history_box);
+
   // My information.
   rwy_page_layout->addWidget(new QLabel(
       QStringLiteral("自分の情報（このPCのユーザーフォルダにだけ保存します）"), rwy_page));
@@ -916,11 +947,14 @@ ConfigDialog::ConfigDialog()
   for (QCheckBox* box :
        {rwy_number_format_, rwy_number_fullwidth_, rwy_number_comma_,
         rwy_typo_, rwy_typo_fix_, rwy_inline_, rwy_rewrite_menu_, rwy_kana_helpers_,
-        rwy_zenz_topic_, rwy_small_lm_}) {
+        rwy_zenz_topic_, rwy_small_lm_, rwy_typing_history_}) {
     QObject::connect(box, &QCheckBox::toggled, this,
                      [rwy_changed](bool) { rwy_changed(); });
   }
   QObject::connect(rwy_inline_accept_,
+                   QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+                   [rwy_changed](int) { rwy_changed(); });
+  QObject::connect(rwy_typing_history_minutes_,
                    QOverload<int>::of(&QComboBox::currentIndexChanged), this,
                    [rwy_changed](int) { rwy_changed(); });
   QObject::connect(rwy_english_, &QCheckBox::toggled, this,
@@ -6598,6 +6632,13 @@ void ConfigDialog::ConvertFromProto(const config::Config &config) {
   rwy_number_format_->setChecked(config.run_with_you_number_format());
   rwy_typo_->setChecked(config.run_with_you_typo_suggest());
   rwy_typo_fix_->setChecked(config.run_with_you_typo_fix());
+  rwy_typing_history_->setChecked(config.run_with_you_typing_history());
+  {
+    const uint32_t minutes = config.run_with_you_typing_history_minutes();
+    int index = rwy_typing_history_minutes_->findData(static_cast<int>(minutes));
+    if (index < 0) index = rwy_typing_history_minutes_->findData(60);
+    rwy_typing_history_minutes_->setCurrentIndex(index);
+  }
   rwy_rewrite_menu_->setChecked(config.run_with_you_rewrite_menu());
   rwy_kana_helpers_->setChecked(config.run_with_you_kana_helpers());
   rwy_zenz_topic_->setChecked(config.run_with_you_zenz_topic());
@@ -7045,6 +7086,9 @@ void ConfigDialog::ConvertToProto(config::Config *config) const {
   config->set_run_with_you_number_format(rwy_number_format_->isChecked());
   config->set_run_with_you_typo_suggest(rwy_typo_->isChecked());
   config->set_run_with_you_typo_fix(rwy_typo_fix_->isChecked());
+  config->set_run_with_you_typing_history(rwy_typing_history_->isChecked());
+  config->set_run_with_you_typing_history_minutes(static_cast<uint32_t>(
+      rwy_typing_history_minutes_->currentData().toInt()));
   config->set_run_with_you_rewrite_menu(rwy_rewrite_menu_->isChecked());
   config->set_run_with_you_kana_helpers(rwy_kana_helpers_->isChecked());
   config->set_run_with_you_zenz_topic(rwy_zenz_topic_->isChecked());

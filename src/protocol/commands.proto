@@ -491,6 +491,12 @@ message SessionCommand {
     // Output.inline_completion_callback after its delay. Changes nothing but
     // the gray text; inline_completion_generation rejects stale ones.
     REFRESH_INLINE_COMPLETION = 37;
+
+    // sakiyomi typing history: the client reports text that the application
+    // deleted outside a composition (Backspace / Delete), or a key typed into
+    // a password field (text is "＊"). Uses |text|, |typing_history_deleted|
+    // and |typing_history_backward|. Changes no session state.
+    RECORD_TYPING_HISTORY = 38;
   }
   required CommandType type = 1;
 
@@ -539,6 +545,12 @@ message SessionCommand {
   optional string pin_reading = 15;
   // Used by REFRESH_INLINE_COMPLETION: the key count when it was scheduled.
   optional uint32 inline_completion_generation = 16;
+  // RECORD_TYPING_HISTORY: true when |text| was deleted (false: typed), and
+  // whether it was deleted before the cursor (Backspace).
+  optional bool typing_history_deleted = 17;
+  optional bool typing_history_backward = 18;
+  // RECORD_TYPING_HISTORY with this set empties the history ("履歴を消す").
+  optional bool typing_history_clear = 19;
 }
 
 message Context {

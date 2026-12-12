@@ -332,6 +332,17 @@ message Config {
   // after restores what was typed and the pair is never corrected again.
   optional bool run_with_you_typo_fix = 1091 [default = true];
 
+  // sakiyomi: typing history. When on, the text committed through sakiyomi
+  // and the text deleted (Backspace / Delete / Esc) are kept in time order in
+  // typing_history.tsv in the user profile folder, so the user can look back
+  // at what they typed and deleted ("ドラレコ"): entries older than the
+  // retention below are dropped. Password, private and incognito input is
+  // kept only as "＊" (one per character). Off by default; switching it off
+  // deletes the file. Separate from the RAM-only topic memory.
+  optional bool run_with_you_typing_history = 1094 [default = false];
+  // How long entries are kept, in minutes (30, 60 or 1440).
+  optional uint32 run_with_you_typing_history_minutes = 1095 [default = 60];
+
   // The style of candidate selection shortcut.
   // Note that if the current Request has SpecialRomajiTable (== the keyevent
   // is from a virtual keyboard), shortcut is no-op.

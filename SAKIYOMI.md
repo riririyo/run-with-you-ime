@@ -1390,6 +1390,44 @@ built. If a medium model is ever shipped it is a derivative of a CC BY-SA 4.0
 model (the converted GGUF must carry the same licence, author credit, source URL
 and a statement of the conversion).
 
+## Typing history (打った文字の履歴)
+
+Owner request (2026-12-12): a setting that keeps what was typed and what was
+deleted, in time order, like a dashcam: old entries drop off as new ones come
+in. Deleted text stays visible, marked as deleted. Password fields never keep
+the real characters; they show as "＊" (one per character).
+
+- Off by default: `run_with_you_typing_history` (config 1094), retention
+  `run_with_you_typing_history_minutes` (1095, default 60; the settings window
+  offers 30 minutes, 1 hour, 1 day; clamped to 10..1440). Settings: sakiyomi
+  tab, "打った文字の履歴". Window: "打った文字の履歴を見る…" there, or
+  language bar menu "打った文字の履歴" (`mozc_tool --mode=typing_history`).
+- What is recorded:
+  - Committed text (every `Output.result`), by the server
+    (`SessionHandler::ObserveTypingHistory`).
+  - Deletions inside a composition: Backspace / Delete (the removed run of the
+    reading, `TypingHistoryLog::RemovedText`), and Esc that throws the whole
+    composition away.
+  - Backspace / Delete on text already in the document (IME on): the TIP reads
+    the surrounding text (one synchronous edit session, only for these keys
+    and only while the setting is on) and sends the removed character or the
+    selection as `SessionCommand::RECORD_TYPING_HISTORY`.
+  - Password fields (IS_PASSWORD, IME forced off): the TIP sends one "＊" per
+    printable key and per deletion; the characters are never read. The server
+    also masks anything from a PASSWORD / IS_PRIVATE field or incognito mode.
+- Storage: `typing_history.tsv` in the user profile folder, written by a
+  background thread 0.8 s after typing stops (tmp file + rename), at most
+  20,000 entries. Turning the setting off clears the memory and deletes the
+  file. "履歴を消す" in the window clears both. The topic memory (RAM, 30
+  minutes) is separate and unchanged.
+- Entries: same kind and same app within 5 s are merged; Backspace pieces are
+  put in front, so deleting 会議 with two Backspaces reads 会議. The window
+  starts a new heading (time, app) when the app changes or after 60 s.
+- Not recorded (v1): text typed in direct mode (A mode, IME off) outside
+  password fields, and Ctrl+Backspace / cut / paste done by the application.
+- Tests: `//session:typing_history_test` (Linux CI). The TIP and window parts
+  are not checked on a real PC yet.
+
 ## Data licenses
 `src/data/continuation/*.inc`: built from text written for this project (BSD-3-Clause)
 and the Japanese sentences of Tatoeba (CC BY 2.0 FR, attribution in

@@ -134,6 +134,9 @@ class TipInputModeManager : public TipInputModeManagerImpl {
   // This is a UI snapshot only. Learning-policy enforcement must continue to
   // use the synchronous per-key InputScope read.
   bool IsPrivateInput() const;
+  // sakiyomi typing history: true when the focused TSF InputScope contains
+  // IS_PASSWORD (UI snapshot; used only to mask the history).
+  bool IsPasswordInput() const;
 
  private:
   bool use_global_mode_ = false;

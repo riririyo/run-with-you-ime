@@ -59,6 +59,8 @@ class TipLangBarCallback : public IUnknown {
     kCheckUpdate = 25,
     // sakiyomi small AI: switch on / off (offers the model download first).
     kSmallLm = 26,
+    // sakiyomi: "打った文字の履歴" window.
+    kTypingHistory = 27,
 
     // Help Menu
     kHelp = 30,

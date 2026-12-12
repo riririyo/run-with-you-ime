@@ -530,6 +530,35 @@ mozc_cc_library(
 )
 
 mozc_cc_library(
+    name = "typing_history",
+    srcs = ["typing_history.cc"],
+    hdrs = ["typing_history.h"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//base:clock",
+        "//base:file_util",
+        "//base:system_util",
+        "//base:util",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/strings:string_view",
+        "@com_google_absl//absl/time",
+    ],
+)
+
+mozc_cc_test(
+    name = "typing_history_test",
+    size = "small",
+    srcs = ["typing_history_test.cc"],
+    deps = [
+        ":typing_history",
+        "//base:file_util",
+        "//base:system_util",
+        "//testing:gunit_main",
+        "//testing:mozctest",
+    ],
+)
+
+mozc_cc_library(
     name = "zenz_topic_hint",
     srcs = ["zenz_topic_hint.cc"],
     hdrs = ["zenz_topic_hint.h"],
@@ -639,6 +668,7 @@ mozc_cc_library(
     deps = [
         ":keymap",
         ":session",
+        ":typing_history",
         ":zenz_context_request",
         "//base:clock",
         "//base:stopwatch",

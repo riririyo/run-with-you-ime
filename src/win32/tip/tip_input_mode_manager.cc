@@ -327,6 +327,11 @@ bool TipInputModeManager::IsPrivateInput() const {
          input_scope_.end();
 }
 
+bool TipInputModeManager::IsPasswordInput() const {
+  return std::find(input_scope_.begin(), input_scope_.end(), IS_PASSWORD) !=
+         input_scope_.end();
+}
+
 bool TipInputModeManager::IsIndicatorVisible() const {
   return indicator_visibility_tracker_.IsVisible();
 }
