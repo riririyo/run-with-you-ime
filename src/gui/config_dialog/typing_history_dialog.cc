@@ -48,6 +48,7 @@
 #include "absl/status/statusor.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
+#include "base/clock.h"
 #include "base/file_util.h"
 #include "client/client.h"
 #include "client/client_interface.h"
@@ -77,9 +78,10 @@ QString Escape(const std::string& text) {
 }
 
 QString TimeText(int64_t ms) {
-  // Qt is built without its time zone support; absl reads the local zone.
+  // Qt is built without its time zone support. Mozc's clock gives the local
+  // zone (absl::LocalTimeZone() is not used on Windows).
   return QString::fromStdString(absl::FormatTime(
-      "%H:%M:%S", absl::FromUnixMillis(ms), absl::LocalTimeZone()));
+      "%H:%M:%S", absl::FromUnixMillis(ms), Clock::GetTimeZone()));
 }
 
 QString RetentionText(uint32_t minutes) {

@@ -242,6 +242,7 @@ mozc_cc_qt_library(
     deps = [
         ":combobox_delegate",
         ":roman_table_rules",
+        "//base:clock",
         "//base:config_file_stream",
         "//base:const",
         "//base:file_stream",
