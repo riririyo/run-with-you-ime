@@ -26,7 +26,7 @@ namespace mozc {
 namespace session {
 namespace {
 
-constexpr absl::string_view kMaskChar = "＊";
+constexpr absl::string_view kMaskChar = "\xEF\xBC\x8A";  // "＊"
 
 bool IsContinuationByte(char c) {
   return (static_cast<unsigned char>(c) & 0xC0) == 0x80;

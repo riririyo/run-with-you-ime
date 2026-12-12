@@ -30,7 +30,6 @@
 
 #include "gui/config_dialog/typing_history_dialog.h"
 
-#include <QDateTime>
 #include <QDialog>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -38,7 +37,7 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QString>
-#include <QTextBrowser>
+#include <QTextEdit>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -78,7 +77,9 @@ QString Escape(const std::string& text) {
 }
 
 QString TimeText(int64_t ms) {
-  return QDateTime::fromMSecsSinceEpoch(ms).toString(QStringLiteral("HH:mm:ss"));
+  // Qt is built without its time zone support; absl reads the local zone.
+  return QString::fromStdString(absl::FormatTime(
+      "%H:%M:%S", absl::FromUnixMillis(ms), absl::LocalTimeZone()));
 }
 
 QString RetentionText(uint32_t minutes) {
@@ -108,8 +109,10 @@ TypingHistoryDialog::TypingHistoryDialog(QWidget* parent)
       this);
   legend->setWordWrap(true);
   layout->addWidget(legend);
-  view_ = new QTextBrowser(this);
-  view_->setOpenLinks(false);
+  // QTextBrowser is not built into this Qt (build_qt.py); a read-only
+  // QTextEdit shows the same rich text.
+  view_ = new QTextEdit(this);
+  view_->setReadOnly(true);
   view_->setMinimumSize(560, 380);
   layout->addWidget(view_, 1);
   auto* buttons = new QHBoxLayout();

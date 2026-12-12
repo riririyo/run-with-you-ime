@@ -40,9 +40,10 @@
 #include <QDialog>
 #include <QLabel>
 #include <QPushButton>
-#include <QTextBrowser>
+#include <QTextEdit>
 #include <QTimer>
 #include <QWidget>
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -65,7 +66,7 @@ class TypingHistoryDialog : public QDialog {
   void ClearHistory();
 
   QLabel* status_ = nullptr;
-  QTextBrowser* view_ = nullptr;
+  QTextEdit* view_ = nullptr;
   QPushButton* clear_button_ = nullptr;
   QPushButton* close_button_ = nullptr;
   QTimer* timer_ = nullptr;
