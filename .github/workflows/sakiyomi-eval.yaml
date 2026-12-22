@@ -58,6 +58,26 @@ jobs:
         working-directory: ./src
         run: bazelisk build -c opt //evaluation/sakiyomi:sakiyomi_eval
 
+      # Round 18 experiment: every word of the English list and the Japanese
+      # conversion sets typed key by key, then Space (live conversion off and
+      # on). One RWY_EN18 line per case in the log; the totals as notices.
+      - name: English words typed as romaji (round 18 experiment)
+        working-directory: ./src
+        run: |
+          set -o pipefail
+          prof=$(mktemp -d)
+          bazel-bin/evaluation/sakiyomi/sakiyomi_eval --pass=english --config=all \
+            --profile="$prof" \
+            --english_list=data/continuation/english_words.inc \
+            --english_ja_sets=evaluation/sakiyomi/data/conv_set.tsv,evaluation/sakiyomi/data/conv_colloquial.tsv,evaluation/sakiyomi/data/conv_names.tsv \
+            > ../rwy_en18.log
+          rm -rf "$prof"
+          echo "Dictionary: ${SAKIYOMI_DICT}"
+          grep -h "^RWY_EN18" ../rwy_en18.log
+          grep -h "^RWY_EN18SUM\|^RWY_EN18OVERLAP" ../rwy_en18.log | while read -r line; do
+            echo "::notice title=RWY_EN18::${line}"
+          done
+
       # Optional: the small AI model and a prebuilt llama.cpp server. The model
       # is the release asset small-lm-v1 (uploaded by hand by the owner). Until
       # that exists, it is built here from the Apache-2.0 original with the

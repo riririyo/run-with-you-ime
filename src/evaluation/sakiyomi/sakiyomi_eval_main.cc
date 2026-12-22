@@ -67,6 +67,7 @@
 #include <vector>
 
 #include "absl/flags/flag.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
@@ -117,6 +118,10 @@ ABSL_FLAG(int32_t, small_lm_port, 0,
 ABSL_FLAG(std::string, conv_set, "",
           "Conversion accuracy set (TSV, see make_conv_set.py) for --pass=conv");
 ABSL_FLAG(std::string, conv_name, "own", "Name of the conversion set (report)");
+ABSL_FLAG(std::string, english_list, "",
+          "english pass: data/continuation/english_words.inc");
+ABSL_FLAG(std::string, english_ja_sets, "",
+          "english pass: comma-separated conversion sets (Japanese readings)");
 ABSL_FLAG(std::string, measure, "all",
           "Conversations that are measured: all | odd | even");
 ABSL_FLAG(std::string, warmup, "none",
@@ -223,6 +228,13 @@ double Percentile(std::vector<double> v, double p) {
   const size_t i = std::min(v.size() - 1,
                             static_cast<size_t>(p * (v.size() - 1) + 0.5));
   return v[i];
+}
+
+double Mean(const std::vector<double>& v) {
+  if (v.empty()) return 0;
+  double t = 0;
+  for (double x : v) t += x;
+  return t / static_cast<double>(v.size());
 }
 
 void ClearLatencies() {
@@ -497,6 +509,12 @@ class Evaluator {
       // Conversion accuracy: nothing learned from earlier cases.
       config.set_history_learning_level(config::Config::READ_ONLY);
     }
+    if (pass_ == "english") {
+      // Round 18 experiment: every case in a fresh session, nothing learned,
+      // live conversion as the case asks.
+      config.set_history_learning_level(config::Config::READ_ONLY);
+      config.set_use_live_conversion(english_live_);
+    }
     const bool on = config_name_ != "off" && config_name_ != "off_zenz";
     // all_live1..3: the live conversion confidence rule at that level.
     if (absl::StartsWith(config_name_, "all_live") && config_name_.size() == 9) {
@@ -631,6 +649,101 @@ class Evaluator {
         if (fail_lines != nullptr) *fail_lines += row;
       }
     }
+  }
+
+
+  // Round 18 experiment: one case typed key by key into a fresh session, then
+  // Space until a real conversion (not live) shows, as in
+  // run_with_you_session_test EnglishWordsTypedKeyByKey. Prints one
+  // tab-separated "RWY_EN18" line. `english` is the word to look for ("" for
+  // a Japanese case). Returns the position (0 = first, -1 = not on the list,
+  // -2 = committed / no conversion) and the Space time.
+  struct EnglishOutcome {
+    int position = -1;
+    int segments = 0;
+    double space_us = 0;
+    bool all_kana = false;  // the typed preedit (live off) had no Latin letter
+  };
+  EnglishOutcome EnglishCase(const std::string& set, const std::string& app,
+                             bool live, const std::string& id,
+                             const std::string& romaji,
+                             const std::string& english) {
+    english_live_ = live;
+    SetupSession();
+    field_text_.clear();
+    app_ = app;
+    last_output_.Clear();
+    commands::Output out;
+    for (const char c : romaji) out = SendChar(c);
+    EnglishOutcome r;
+    r.all_kana = !HasLatinLetter(PreeditValue(out));
+    int spaces = 0;
+    auto is_conversion = [](const commands::Output& o) {
+      for (const auto& seg : o.preedit().segment()) {
+        if (seg.annotation() == commands::Preedit::Segment::HIGHLIGHT) {
+          return true;
+        }
+      }
+      return false;
+    };
+    while (spaces < 4 && !out.has_result() &&
+           (!is_conversion(out) || out.live_conversion())) {
+      commands::Command cmd;
+      cmd.mutable_input()->set_type(commands::Input::SEND_KEY);
+      cmd.mutable_input()->mutable_key()->set_special_key(
+          commands::KeyEvent::SPACE);
+      FillContext(&cmd);
+      const auto t0 = SteadyClock::now();
+      session_->SendKey(&cmd);
+      r.space_us +=
+          std::chrono::duration<double, std::micro>(SteadyClock::now() - t0)
+              .count();
+      out = cmd.output();
+      ++spaces;
+    }
+    std::string preedit;
+    for (const auto& seg : out.preedit().segment()) {
+      if (seg.is_inline_completion()) continue;
+      if (!preedit.empty()) preedit += "/";
+      preedit += seg.value();
+      ++r.segments;
+    }
+    std::string list;
+    const auto& words = out.all_candidate_words();
+    if (out.has_result() || !is_conversion(out)) {
+      r.position = -2;
+    } else if (!english.empty()) {
+      for (int i = 0; i < words.candidates_size(); ++i) {
+        if (absl::EqualsIgnoreCase(words.candidates(i).value(), english)) {
+          r.position = i;
+          break;
+        }
+      }
+    }
+    for (int i = 0; i < words.candidates_size(); ++i) {
+      list += words.candidates(i).value();
+      list += "|";
+    }
+    std::cout << "RWY_EN18\t" << set << "\t" << app << "\tlive=" << live
+              << "\t" << id << "\t" << romaji << "\tkana=" << r.all_kana
+              << "\tspaces=" << spaces << "\tsegs=" << r.segments
+              << "\tpos=" << r.position << "\tn=" << words.candidates_size()
+              << "\tus=" << absl::StrFormat("%.0f", r.space_us)
+              << "\tpreedit=" << preedit << "\tlist=" << list << std::endl;
+    return r;
+  }
+
+  static bool HasLatinLetter(const std::string& text) {
+    for (const std::string& ch : Util::SplitStringToUtf8Chars(text)) {
+      if (ch.size() == 1 && absl::ascii_isalpha(ch[0])) return true;
+      if (ch.size() == 3 && static_cast<unsigned char>(ch[0]) == 0xEF) {
+        // U+FF21..FF3A (EF BC A1..BA), U+FF41..FF5A (EF BD 81..9A)
+        const unsigned char b1 = ch[1], b2 = ch[2];
+        if (b1 == 0xBC && b2 >= 0xA1 && b2 <= 0xBA) return true;
+        if (b1 == 0xBD && b2 >= 0x81 && b2 <= 0x9A) return true;
+      }
+    }
+    return false;
   }
 
   const ConvStat& conv_total() const { return conv_total_; }
@@ -1668,6 +1781,7 @@ class Evaluator {
   // Context check: feed モジレコ from committed results; 標準変換 sessions.
   bool observe_typing_ = false;
   bool plain_mode_ = false;
+  bool english_live_ = false;
   config::Config saved_config_;
   std::unique_ptr<session::Session> session_;
   std::string field_text_;
@@ -1722,6 +1836,106 @@ int main(int argc, char** argv) {
   const std::string pass = absl::GetFlag(FLAGS_pass);
   const std::string tag = absl::GetFlag(FLAGS_tag);
   const std::string out_path = absl::GetFlag(FLAGS_out);
+  if (pass == "english") {
+    // Round 18 experiment (English words for readings the converter splits).
+    std::vector<std::string> words;
+    {
+      std::ifstream in(absl::GetFlag(FLAGS_english_list));
+      std::string line;
+      while (std::getline(in, line)) {
+        if (!absl::StartsWith(line, "{\"")) continue;
+        const size_t end = line.find('"', 2);
+        if (end == std::string::npos) continue;
+        words.push_back(line.substr(2, end - 2));
+      }
+    }
+    std::vector<mozc::ConvCase> ja;
+    for (absl::string_view path :
+         absl::StrSplit(absl::GetFlag(FLAGS_english_ja_sets), ',',
+                        absl::SkipEmpty())) {
+      for (mozc::ConvCase& c : mozc::LoadConvSet(std::string(path))) {
+        ja.push_back(std::move(c));
+      }
+    }
+    if (words.empty()) {
+      std::cerr << "no English words\n";
+      return 1;
+    }
+    mozc::Evaluator evaluator(config, pass);
+    if (!evaluator.Init()) {
+      std::cerr << "engine init error\n";
+      return 1;
+    }
+    struct Sum {
+      int n = 0, shown = 0, first = 0, second = 0, later = 0, multi = 0;
+      int no_conv = 0;
+      std::vector<double> us;
+    };
+    auto report = [](const std::string& name, const Sum& s) {
+      std::cout << "RWY_EN18SUM " << name << " n=" << s.n
+                << " shown=" << s.shown << " not_shown=" << (s.n - s.shown)
+                << " pos1=" << s.first << " pos2=" << s.second
+                << " pos3plus=" << s.later << " multi_segment=" << s.multi
+                << " no_conversion=" << s.no_conv << " space_mean_us="
+                << absl::StrFormat("%.0f", mozc::Mean(s.us))
+                << " space_p95_us="
+                << absl::StrFormat("%.0f", mozc::Percentile(s.us, 0.95))
+                << std::endl;
+    };
+    struct Run {
+      std::string app;
+      bool live;
+    };
+    const Run runs[] = {{"notepad.exe", false}, {"notepad.exe", true},
+                        {"code.exe", false}};
+    std::vector<std::string> overlap;
+    for (const Run& run : runs) {
+      Sum en, ov;
+      for (const std::string& w : words) {
+        const auto r =
+            evaluator.EnglishCase("en", run.app, run.live, w, w, w);
+        // The overlap set (romaji that is also a whole kana reading) is taken
+        // from the first run (notepad, live conversion off).
+        const bool in_ov = &run == &runs[0]
+                               ? r.all_kana
+                               : std::find(overlap.begin(), overlap.end(), w) !=
+                                     overlap.end();
+        for (Sum* s : {&en, in_ov ? &ov : nullptr}) {
+          if (s == nullptr) continue;
+          ++s->n;
+          if (r.position >= 0) ++s->shown;
+          if (r.position == 0) ++s->first;
+          if (r.position == 1) ++s->second;
+          if (r.position >= 2) ++s->later;
+          if (r.segments > 1) ++s->multi;
+          if (r.position == -2) ++s->no_conv;
+          s->us.push_back(r.space_us);
+        }
+        if (&run == &runs[0] && r.all_kana) {
+          overlap.push_back(w);
+        }
+      }
+      const std::string tag = run.app + (run.live ? " live=1" : " live=0");
+      report("english_list " + tag, en);
+      report("english_overlap_all_kana " + tag, ov);
+      if (run.app != "notepad.exe") continue;
+      Sum js;
+      for (const mozc::ConvCase& c : ja) {
+        const auto r =
+            evaluator.EnglishCase("ja", run.app, run.live, c.id, c.romaji, "");
+        ++js.n;
+        if (r.segments > 1) ++js.multi;
+        if (r.position == -2) ++js.no_conv;
+        js.us.push_back(r.space_us);
+      }
+      report("japanese_sets " + tag, js);
+    }
+    std::string ov_list;
+    for (const std::string& w : overlap) ov_list += w + ",";
+    std::cout << "RWY_EN18OVERLAP n=" << overlap.size() << " " << ov_list
+              << std::endl;
+    return 0;
+  }
   if (pass == "conv") {
     const std::vector<mozc::ConvCase> cases =
         mozc::LoadConvSet(absl::GetFlag(FLAGS_conv_set));
