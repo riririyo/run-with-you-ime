@@ -261,6 +261,20 @@ TEST_F(RunWithYouRewriterTest, SplitEnglishWordAsksForOneSegment) {
                                "meeting", off),
                        meeting)
                    .has_value());
+  // A word of the English input exceptions (json -> JSON) keeps its own
+  // handling.
+  off = config;
+  off.set_enable_english_input_exceptions(true);
+  auto* rule = off.add_english_input_exceptions();
+  rule->set_input("meeting");
+  rule->set_preferred("Meeting");
+  rule->set_behavior(config::Config::EnglishInputException::CANDIDATE_ONLY);
+  EXPECT_FALSE(rewriter_
+                   .CheckResizeSegmentsRequest(
+                       Request(ConversionRequest::CONVERSION, "notepad.exe", "",
+                               "meeting", off),
+                       meeting)
+                   .has_value());
 }
 
 TEST_F(RunWithYouRewriterTest, HomophoneSharingAKanjiWithTheTopicWins) {

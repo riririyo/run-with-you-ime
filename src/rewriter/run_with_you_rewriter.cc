@@ -43,6 +43,7 @@
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
 #include "base/clock.h"
+#include "composer/english_input_exceptions.h"
 #include "converter/attribute.h"
 #include "converter/candidate.h"
 #include "converter/segments.h"
@@ -314,7 +315,12 @@ RunWithYouRewriter::CheckResizeSegmentsRequest(const ConversionRequest& request,
     return std::nullopt;
   }
   if (!request.composer().source_text().empty()) return std::nullopt;
-  if (!RawIsEnglishWord(request.composer().GetRawString())) {
+  const std::string raw = request.composer().GetRawString();
+  if (!RawIsEnglishWord(raw)) return std::nullopt;
+  // A word of the user's English input exceptions (json -> JSON) is already
+  // handled there: keep that behavior as it is.
+  if (composer::EnglishInputExceptions::Find(request.config(), raw) !=
+      nullptr) {
     return std::nullopt;
   }
   size_t chars = 0;

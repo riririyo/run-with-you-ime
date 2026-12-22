@@ -1633,6 +1633,7 @@ mozc_cc_library(
         ":rewriter_interface",
         ":sentence_rewrite",
         "//base:clock",
+        "//composer:english_input_exceptions",
         "//converter:attribute",
         "//converter:segments",
         "//prediction:app_tone",
