@@ -190,6 +190,79 @@ TEST_F(RunWithYouRewriterTest, EnglishWordFromRomaji) {
       &off));
 }
 
+// Round 18 (experiment): a reading the converter split asks for one
+// whole-reading segment only when the typed romaji is an English word.
+TEST_F(RunWithYouRewriterTest, SplitEnglishWordAsksForOneSegment) {
+  config::Config config;
+  const auto split = [](const std::vector<std::string>& keys) {
+    Segments segments;
+    for (const std::string& key : keys) {
+      Segment* segment = segments.push_back_segment();
+      segment->set_key(key);
+      converter::Candidate* c = segment->add_candidate();
+      c->key = key;
+      c->content_key = key;
+      c->value = key;
+      c->content_value = key;
+    }
+    return segments;
+  };
+  const Segments meeting = split({"め", "え", "ち", "んｇ"});
+  const auto resize = rewriter_.CheckResizeSegmentsRequest(
+      Request(ConversionRequest::CONVERSION, "notepad.exe", "", "meeting",
+              config),
+      meeting);
+  ASSERT_TRUE(resize.has_value());
+  EXPECT_EQ(resize->segment_index, 0);
+  EXPECT_EQ(resize->segment_sizes[0], 5);
+  EXPECT_EQ(resize->segment_sizes[1], 0);
+  // Not an English word: nothing.
+  EXPECT_FALSE(rewriter_
+                   .CheckResizeSegmentsRequest(
+                       Request(ConversionRequest::CONVERSION, "notepad.exe", "",
+                               "kyouhaame", config),
+                       split({"きょうは", "あめ"}))
+                   .has_value());
+  // One segment already, or the user resized: nothing.
+  EXPECT_FALSE(rewriter_
+                   .CheckResizeSegmentsRequest(
+                       Request(ConversionRequest::CONVERSION, "notepad.exe", "",
+                               "same", config),
+                       split({"さめ"}))
+                   .has_value());
+  Segments resized = split({"め", "え", "ち", "んｇ"});
+  resized.set_resized(true);
+  EXPECT_FALSE(rewriter_
+                   .CheckResizeSegmentsRequest(
+                       Request(ConversionRequest::CONVERSION, "notepad.exe", "",
+                               "meeting", config),
+                       resized)
+                   .has_value());
+  // Prediction / suggestion, the setting off, the master switch off: nothing.
+  EXPECT_FALSE(rewriter_
+                   .CheckResizeSegmentsRequest(
+                       Request(ConversionRequest::SUGGESTION, "notepad.exe", "",
+                               "meeting", config),
+                       meeting)
+                   .has_value());
+  config::Config off = config;
+  off.set_run_with_you_english_candidates(false);
+  EXPECT_FALSE(rewriter_
+                   .CheckResizeSegmentsRequest(
+                       Request(ConversionRequest::CONVERSION, "notepad.exe", "",
+                               "meeting", off),
+                       meeting)
+                   .has_value());
+  off = config;
+  off.set_run_with_you_continuation(false);
+  EXPECT_FALSE(rewriter_
+                   .CheckResizeSegmentsRequest(
+                       Request(ConversionRequest::CONVERSION, "notepad.exe", "",
+                               "meeting", off),
+                       meeting)
+                   .has_value());
+}
+
 TEST_F(RunWithYouRewriterTest, HomophoneSharingAKanjiWithTheTopicWins) {
   config::Config config;
   prediction::TopicMemory& memory = prediction::TopicMemory::Global();

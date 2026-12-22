@@ -39,6 +39,7 @@
 #ifndef MOZC_REWRITER_RUN_WITH_YOU_REWRITER_H_
 #define MOZC_REWRITER_RUN_WITH_YOU_REWRITER_H_
 
+#include <optional>
 #include <string>
 
 #include "converter/segments.h"
@@ -57,6 +58,14 @@ class RunWithYouRewriter final : public RewriterInterface {
   static std::string TakeLearnedNotice();
 
   int capability(const ConversionRequest& request) const override;
+  // Round 18 (experiment): when the whole typed romaji is a word of the
+  // English list but the converter split its reading into several segments
+  // (meeting -> めえちんｇ), asks for one segment over the whole reading, so
+  // that the English word can be offered (it is added to a single
+  // whole-reading segment only). Nothing is asked otherwise.
+  std::optional<ResizeSegmentsRequest> CheckResizeSegmentsRequest(
+      const ConversionRequest& request,
+      const Segments& segments) const override;
   bool Rewrite(const ConversionRequest& request,
                Segments* segments) const override;
   // Remembers what was committed (per application).

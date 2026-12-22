@@ -268,6 +268,74 @@ int RunWithYouRewriter::capability(const ConversionRequest& request) const {
 }
 
 namespace {
+// Round 18: the typed romaji is offered as an English word (the same rule as
+// prediction::ComputeExtraCandidates: a lower case word, or one with a capital
+// first letter, of at most 14 letters, in the English list).
+bool RawIsEnglishWord(absl::string_view raw) {
+  if (raw.empty() || raw.size() > 14) return false;
+  std::string lower(raw);
+  for (size_t i = 0; i < lower.size(); ++i) {
+    char& c = lower[i];
+    if (c >= 'A' && c <= 'Z') {
+      if (i != 0) return false;
+      c = static_cast<char>(c - 'A' + 'a');
+    } else if (c < 'a' || c > 'z') {
+      return false;
+    }
+  }
+  return prediction::EnglishWords::IsWord(lower);
+}
+
+size_t Utf8Chars(absl::string_view text) {
+  size_t n = 0;
+  for (const char c : text) {
+    if ((static_cast<unsigned char>(c) & 0xC0) != 0x80) ++n;
+  }
+  return n;
+}
+}  // namespace
+
+std::optional<RewriterInterface::ResizeSegmentsRequest>
+RunWithYouRewriter::CheckResizeSegmentsRequest(const ConversionRequest& request,
+                                               const Segments& segments) const {
+  if (request.request_type() != ConversionRequest::CONVERSION) {
+    return std::nullopt;
+  }
+  if (!Enabled(request) || !request.config().run_with_you_english_candidates()) {
+    return std::nullopt;
+  }
+  if (request.request()
+          .decoder_experiment_params()
+          .enable_multi_segment_candidate()) {
+    return std::nullopt;
+  }
+  // Not after the user changed the boundaries, not for a reconverted text.
+  if (segments.resized() || segments.conversion_segments_size() <= 1) {
+    return std::nullopt;
+  }
+  if (!request.composer().source_text().empty()) return std::nullopt;
+  if (!RawIsEnglishWord(request.composer().GetRawString())) {
+    return std::nullopt;
+  }
+  size_t chars = 0;
+  bool ascii_only = true;
+  for (const Segment& segment : segments.conversion_segments()) {
+    if (segment.segment_type() != Segment::FREE) return std::nullopt;
+    chars += Utf8Chars(segment.key());
+    for (const char c : segment.key()) {
+      if (static_cast<unsigned char>(c) >= 0x80) ascii_only = false;
+    }
+  }
+  // An all-ASCII reading gets no English word either (see
+  // ComputeExtraCandidates).
+  if (ascii_only || chars == 0 || chars > 255) return std::nullopt;
+  ResizeSegmentsRequest resize;
+  resize.segment_index = 0;
+  resize.segment_sizes = {static_cast<uint8_t>(chars), 0, 0, 0, 0, 0, 0, 0};
+  return resize;
+}
+
+namespace {
 // Stage 4: the rewrite menu. A selection that was reconverted (the composer
 // keeps the selected text as `source_text`) gets rewrite candidates first.
 //   * One segment (a short selection): the rewrites are put before the usual

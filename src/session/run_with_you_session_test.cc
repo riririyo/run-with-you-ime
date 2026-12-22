@@ -1177,7 +1177,8 @@ TEST_F(RunWithYouSessionTest, HenkanAsksTheClientBeforeChangingTheMode) {
 
 // Round 17b: English words typed as romaji in hiragana mode, key by key, then
 // Space until the conversion shows; records whether the English word is on
-// the candidate list (today: json yes as JSON, meeting / readme no). Prints "RWY_ENGLISH ..." lines (the Linux workflow shows them as notices).
+// the candidate list (json as JSON; meeting / readme since round 18). Prints
+// "RWY_ENGLISH ..." lines (the Linux workflow shows them as notices).
 TEST_F(SpaceDidYouMeanTest, EnglishWordsTypedKeyByKey) {
   for (const bool live : {false, true}) {
     Use(live);
@@ -1238,12 +1239,14 @@ TEST_F(SpaceDidYouMeanTest, EnglishWordsTypedKeyByKey) {
             << Dump(command.output());
         EXPECT_EQ(segments, 1);
       } else {
-        // Known gap (round 17b): the converter splits the reading
-        // (めえちんｇ, れあｄめ) into several segments, and the English word of
-        // RunWithYouRewriter is only added to a single whole-reading segment,
-        // so the word is not on the list. Update this when that changes.
-        EXPECT_GT(segments, 1) << Dump(command.output());
-        EXPECT_EQ(position, -1) << Dump(command.output());
+        // Round 18 (experiment): the converter splits the reading
+        // (めえちんｇ, れあｄめ), and RunWithYouRewriter asks for one
+        // whole-reading segment because the typed romaji is an English word,
+        // so the word is on the list: second (meeting), first for a
+        // programming word (readme), as for a reading that was one segment.
+        EXPECT_EQ(segments, 1) << Dump(command.output());
+        EXPECT_EQ(position, std::string(word) == "readme" ? 0 : 1)
+            << Dump(command.output());
       }
       for (int i = 0; i < 4; ++i) {
         ASSERT_TRUE(SendSpecial(commands::KeyEvent::ESCAPE, &command));
