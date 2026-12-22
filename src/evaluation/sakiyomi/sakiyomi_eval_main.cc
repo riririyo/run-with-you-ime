@@ -92,6 +92,7 @@
 #include "prediction/small_lm.h"
 #include "prediction/topic_context.h"
 #include "prediction/topic_memory.h"
+#include "rewriter/run_with_you_rewriter.h"
 #include "protocol/candidate_window.pb.h"
 #include "protocol/commands.pb.h"
 #include "protocol/config.pb.h"
@@ -662,20 +663,26 @@ class Evaluator {
     int position = -1;
     int segments = 0;
     double space_us = 0;
+    double type_us = 0;
     bool all_kana = false;  // the typed preedit (live off) had no Latin letter
   };
   EnglishOutcome EnglishCase(const std::string& set, const std::string& app,
-                             bool live, const std::string& id,
+                             bool live, bool resize, const std::string& id,
                              const std::string& romaji,
                              const std::string& english) {
     english_live_ = live;
+    RunWithYouRewriter::SetSplitEnglishResizeEnabledForEval(resize);
     SetupSession();
     field_text_.clear();
     app_ = app;
     last_output_.Clear();
     commands::Output out;
-    for (const char c : romaji) out = SendChar(c);
     EnglishOutcome r;
+    const auto t_type = SteadyClock::now();
+    for (const char c : romaji) out = SendChar(c);
+    r.type_us = std::chrono::duration<double, std::micro>(SteadyClock::now() -
+                                                          t_type)
+                    .count();
     r.all_kana = !HasLatinLetter(PreeditValue(out));
     int spaces = 0;
     auto is_conversion = [](const commands::Output& o) {
@@ -724,11 +731,13 @@ class Evaluator {
       list += words.candidates(i).value();
       list += "|";
     }
-    std::cout << "RWY_EN18\t" << set << "\t" << app << "\tlive=" << live
+    std::cout << "RWY_EN18\t" << set << (resize ? "" : "0") << "\t" << app
+              << "\tlive=" << live
               << "\t" << id << "\t" << romaji << "\tkana=" << r.all_kana
               << "\tspaces=" << spaces << "\tsegs=" << r.segments
               << "\tpos=" << r.position << "\tn=" << words.candidates_size()
               << "\tus=" << absl::StrFormat("%.0f", r.space_us)
+              << "\ttype_us=" << absl::StrFormat("%.0f", r.type_us)
               << "\tpreedit=" << preedit << "\tlist=" << list << std::endl;
     return r;
   }
@@ -1870,6 +1879,7 @@ int main(int argc, char** argv) {
       int n = 0, shown = 0, first = 0, second = 0, later = 0, multi = 0;
       int no_conv = 0;
       std::vector<double> us;
+      std::vector<double> type_us;
     };
     auto report = [](const std::string& name, const Sum& s) {
       std::cout << "RWY_EN18SUM " << name << " n=" << s.n
@@ -1880,6 +1890,10 @@ int main(int argc, char** argv) {
                 << absl::StrFormat("%.0f", mozc::Mean(s.us))
                 << " space_p95_us="
                 << absl::StrFormat("%.0f", mozc::Percentile(s.us, 0.95))
+                << " typing_mean_us="
+                << absl::StrFormat("%.0f", mozc::Mean(s.type_us))
+                << " typing_p95_us="
+                << absl::StrFormat("%.0f", mozc::Percentile(s.type_us, 0.95))
                 << std::endl;
     };
     struct Run {
@@ -1888,48 +1902,66 @@ int main(int argc, char** argv) {
     };
     const Run runs[] = {{"notepad.exe", false}, {"notepad.exe", true},
                         {"code.exe", false}};
+    // Each case runs twice in a row, the round 18 resize off ("before",
+    // set names en0 / ja0) and on ("after"), so both are timed on the same
+    // machine in the same process.
     std::vector<std::string> overlap;
+    auto add = [](Sum* s, const mozc::Evaluator::EnglishOutcome& r) {
+      ++s->n;
+      if (r.position >= 0) ++s->shown;
+      if (r.position == 0) ++s->first;
+      if (r.position == 1) ++s->second;
+      if (r.position >= 2) ++s->later;
+      if (r.segments > 1) ++s->multi;
+      if (r.position == -2) ++s->no_conv;
+      s->us.push_back(r.space_us);
+      s->type_us.push_back(r.type_us);
+    };
     for (const Run& run : runs) {
-      Sum en, ov;
-      for (const std::string& w : words) {
-        const auto r =
-            evaluator.EnglishCase("en", run.app, run.live, w, w, w);
-        // The overlap set (romaji that is also a whole kana reading) is taken
-        // from the first run (notepad, live conversion off).
-        const bool in_ov = &run == &runs[0]
-                               ? r.all_kana
-                               : std::find(overlap.begin(), overlap.end(), w) !=
-                                     overlap.end();
-        for (Sum* s : {&en, in_ov ? &ov : nullptr}) {
-          if (s == nullptr) continue;
-          ++s->n;
-          if (r.position >= 0) ++s->shown;
-          if (r.position == 0) ++s->first;
-          if (r.position == 1) ++s->second;
-          if (r.position >= 2) ++s->later;
-          if (r.segments > 1) ++s->multi;
-          if (r.position == -2) ++s->no_conv;
-          s->us.push_back(r.space_us);
-        }
-        if (&run == &runs[0] && r.all_kana) {
-          overlap.push_back(w);
+      Sum en[2], ov[2];
+      for (size_t i = 0; i < words.size(); ++i) {
+        const std::string& w = words[i];
+        // Alternate which of the two goes first (warm caches).
+        for (size_t k = 0; k < 2; ++k) {
+          const int resize = static_cast<int>((i + k) % 2);
+          const auto r = evaluator.EnglishCase("en", run.app, run.live,
+                                               resize == 1, w, w, w);
+          // The overlap set (romaji that is also a whole kana reading: the
+          // preedit typed with live conversion off has no Latin letter) is
+          // taken from the first run (notepad, live conversion off).
+          const bool in_ov =
+              &run == &runs[0]
+                  ? r.all_kana
+                  : std::find(overlap.begin(), overlap.end(), w) !=
+                        overlap.end();
+          if (&run == &runs[0] && resize == 0 && r.all_kana) {
+            overlap.push_back(w);
+          }
+          add(&en[resize], r);
+          if (in_ov) add(&ov[resize], r);
         }
       }
       const std::string tag = run.app + (run.live ? " live=1" : " live=0");
-      report("english_list " + tag, en);
-      report("english_overlap_all_kana " + tag, ov);
-      if (run.app != "notepad.exe") continue;
-      Sum js;
-      for (const mozc::ConvCase& c : ja) {
-        const auto r =
-            evaluator.EnglishCase("ja", run.app, run.live, c.id, c.romaji, "");
-        ++js.n;
-        if (r.segments > 1) ++js.multi;
-        if (r.position == -2) ++js.no_conv;
-        js.us.push_back(r.space_us);
+      for (int resize = 0; resize < 2; ++resize) {
+        const std::string when = resize ? " after" : " before";
+        report("english_list " + tag + when, en[resize]);
+        report("english_overlap_all_kana " + tag + when, ov[resize]);
       }
-      report("japanese_sets " + tag, js);
+      if (run.app != "notepad.exe") continue;
+      Sum js[2];
+      for (size_t i = 0; i < ja.size(); ++i) {
+        const mozc::ConvCase& c = ja[i];
+        for (size_t k = 0; k < 2; ++k) {
+          const int resize = static_cast<int>((i + k) % 2);
+          add(&js[resize],
+              evaluator.EnglishCase("ja", run.app, run.live, resize == 1, c.id,
+                                    c.romaji, ""));
+        }
+      }
+      report("japanese_sets " + tag + " before", js[0]);
+      report("japanese_sets " + tag + " after", js[1]);
     }
+    mozc::RunWithYouRewriter::SetSplitEnglishResizeEnabledForEval(true);
     std::string ov_list;
     for (const std::string& w : overlap) ov_list += w + ",";
     std::cout << "RWY_EN18OVERLAP n=" << overlap.size() << " " << ov_list

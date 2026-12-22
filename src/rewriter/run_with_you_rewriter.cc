@@ -30,6 +30,7 @@
 #include "rewriter/run_with_you_rewriter.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -287,6 +288,11 @@ bool RawIsEnglishWord(absl::string_view raw) {
   return prediction::EnglishWords::IsWord(lower);
 }
 
+std::atomic<bool>& SplitEnglishResizeEnabled() {
+  static std::atomic<bool> enabled{true};
+  return enabled;
+}
+
 size_t Utf8Chars(absl::string_view text) {
   size_t n = 0;
   for (const char c : text) {
@@ -296,9 +302,17 @@ size_t Utf8Chars(absl::string_view text) {
 }
 }  // namespace
 
+// static
+void RunWithYouRewriter::SetSplitEnglishResizeEnabledForEval(bool enabled) {
+  SplitEnglishResizeEnabled().store(enabled);
+}
+
 std::optional<RewriterInterface::ResizeSegmentsRequest>
 RunWithYouRewriter::CheckResizeSegmentsRequest(const ConversionRequest& request,
                                                const Segments& segments) const {
+  if (!SplitEnglishResizeEnabled().load(std::memory_order_relaxed)) {
+    return std::nullopt;
+  }
   if (request.request_type() != ConversionRequest::CONVERSION) {
     return std::nullopt;
   }

@@ -1628,6 +1628,9 @@ mozc_cc_library(
     name = "run_with_you_rewriter",
     srcs = ["run_with_you_rewriter.cc"],
     hdrs = ["run_with_you_rewriter.h"],
+    # The evaluation harness switches the round 18 resize off for its
+    # before / after comparison.
+    visibility = ["//evaluation/sakiyomi:__pkg__"],
     deps = [
         ":kana_helpers",
         ":rewriter_interface",

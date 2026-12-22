@@ -66,6 +66,9 @@ class RunWithYouRewriter final : public RewriterInterface {
   std::optional<ResizeSegmentsRequest> CheckResizeSegmentsRequest(
       const ConversionRequest& request,
       const Segments& segments) const override;
+  // Evaluation only (the before / after comparison in one process): turns the
+  // request above off. On by default.
+  static void SetSplitEnglishResizeEnabledForEval(bool enabled);
   bool Rewrite(const ConversionRequest& request,
                Segments* segments) const override;
   // Remembers what was committed (per application).

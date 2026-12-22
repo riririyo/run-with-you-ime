@@ -36,6 +36,7 @@ mozc_cc_binary(
         "//protocol:candidate_window_cc_proto",
         "//protocol:commands_cc_proto",
         "//protocol:config_cc_proto",
+        "//rewriter:run_with_you_rewriter",
         "//session",
         "//session:session_handler",
         "//session:typing_history",
